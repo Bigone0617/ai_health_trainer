@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -652,9 +653,7 @@ function WorkoutTodayContent() {
 
   if (!ready) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-        불러오는 중…
-      </div>
+      <LoadingIndicator />
     );
   }
 
@@ -764,9 +763,7 @@ export default function WorkoutTodayPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-          불러오는 중…
-        </div>
+        <LoadingIndicator />
       }
     >
       <WorkoutTodayContent />

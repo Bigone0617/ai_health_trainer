@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import { useMemo, useState } from "react";
 import { Card } from "@/components/Card";
 import { WeightTrendChart } from "@/components/WeightTrendChart";
@@ -35,9 +36,7 @@ export default function WeightPage() {
 
   if (!ready) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-        불러오는 중…
-      </div>
+      <LoadingIndicator />
     );
   }
 

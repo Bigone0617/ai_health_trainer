@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { RoutineEditor } from "@/components/RoutineEditor";
@@ -13,9 +14,7 @@ export default function EditRoutinePage() {
 
   if (!ready) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-        불러오는 중…
-      </div>
+      <LoadingIndicator />
     );
   }
 

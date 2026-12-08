@@ -15,6 +15,7 @@ import {
 import { createSampleRoutines, createSampleSchedule, createSampleWeightLog } from "@/lib/sampleData";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { isSupabasePublicConfigured } from "@/lib/supabase/publicEnv";
+import { useAsyncLoading } from "@/providers/async-loading-provider";
 import { useAuth } from "@/providers/auth-provider";
 import type { Routine, ScheduleDayKey, WorkoutExerciseLog,
   WorkoutSession, WorkoutSetLog, NextSetExport } from "@/lib/types";
@@ -116,6 +117,7 @@ function mergeSessions(previous: WorkoutSession[], added: WorkoutSession[]) {
 
 export function NextSetProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const runWithLoading = useAsyncLoading();
   const { user, loading: authLoading } = useAuth();
   const owner = user?.id ?? null;
   const storage = useMemo(() => {
@@ -192,25 +194,25 @@ export function NextSetProvider({ children }: { children: ReactNode }) {
     setCore((previous) => previous && previous.storage === storage ? { storage, data: change(previous.data) } : previous);
   }, [storage]);
 
-  const safeWrite = useCallback(async function write(job: () => Promise<void>): Promise<boolean> {
+  const safeWrite = useCallback(async function write(job: () => Promise<void>, message = "변경 사항을 저장하는 중…"): Promise<boolean> {
     if (!storage || activeStorage.current !== storage) return false;
     setFailure(null);
     try {
-      await job();
+      await runWithLoading(message, job);
       return true;
     } catch {
       if (activeStorage.current === storage) setFailure({
         message: "저장에 실패했어요. 변경 사항을 다시 저장해 주세요.",
-        retry: () => { void write(job); },
+        retry: () => { void write(job, message); },
       });
       return false;
     }
-  }, [storage]);
+  }, [storage, runWithLoading]);
 
   const upsertRoutine = useCallback((routine: Routine) => safeWrite(async () => {
     await storage!.upsertRoutines([routine]);
     update((prev) => ({ ...prev, routines: [...prev.routines.filter((r) => r.id !== routine.id), routine] }));
-  }), [storage, update, safeWrite]);
+  }, "루틴을 저장하는 중…"), [storage, update, safeWrite]);
 
   const deleteRoutine = useCallback((id: string) => safeWrite(async () => {
     await storage!.deleteRoutine(id);
@@ -218,7 +220,7 @@ export function NextSetProvider({ children }: { children: ReactNode }) {
     if (removed) dismissBundledDefaultRoutineName(removed.name);
     update((prev) => ({ ...prev, routines: prev.routines.filter((r) => r.id !== id),
       weeklySchedule: Object.fromEntries(Object.entries(prev.weeklySchedule).map(([day, r]) => [day, r === id ? null : r])) }));
-  }), [storage, update, safeWrite, data.routines]);
+  }, "루틴을 삭제하는 중…"), [storage, update, safeWrite, data.routines]);
 
   const duplicateRoutine = useCallback(async (id: string) => {
     const source = data.routines.find((routine) => routine.id === id);
@@ -231,29 +233,29 @@ export function NextSetProvider({ children }: { children: ReactNode }) {
   const setScheduleDay = useCallback((day: ScheduleDayKey, routineId: string | null) => safeWrite(async () => {
     await storage!.patchSchedule({ [day]: routineId });
     update((prev) => ({ ...prev, weeklySchedule: { ...prev.weeklySchedule, [day]: routineId } }));
-  }), [storage, update, safeWrite]);
+  }, "스케줄을 저장하는 중…"), [storage, update, safeWrite]);
 
   const upsertWeightForDate = useCallback((date: string, weight: number) => safeWrite(async () => {
     const t = nowIso();
     const saved = await storage!.upsertWeightLog({ id: newId(), date, weight, createdAt: t, updatedAt: t });
     update((prev) => ({ ...prev, weightLogs: [...prev.weightLogs.filter((l) => l.date !== date), saved] }));
-  }), [storage, update, safeWrite]);
+  }, "체중을 저장하는 중…"), [storage, update, safeWrite]);
 
   const deleteWeightLog = useCallback((id: string) => safeWrite(async () => {
     await storage!.deleteWeightLog(id);
     update((prev) => ({ ...prev, weightLogs: prev.weightLogs.filter((l) => l.id !== id) }));
-  }), [storage, update, safeWrite]);
+  }, "체중 기록을 삭제하는 중…"), [storage, update, safeWrite]);
 
   const completeWorkout = useCallback(async ({ completionId, date, routineId, exercises }: WorkoutCompletionInput) => {
     if (!storage || activeStorage.current !== storage) throw new Error("저장소를 사용할 수 없어요.");
     if (!exercises.length || exercises.some((e) => e.sets.length === 0)) throw new Error("완료한 세트가 없어요.");
     const routine = data.routines.find((r) => r.id === routineId);
     if (!routine) throw new Error("루틴을 찾을 수 없어요.");
-    const result = await storage.commitWorkout({ id: completionId, routineId, routineName: routine.name, date,
+    const result = await runWithLoading("운동 기록을 저장하는 중…", () => storage.commitWorkout({ id: completionId, routineId, routineName: routine.name, date,
       completedAt: nowIso(), exercises: exercises.map((e) => {
         const { successful, nextTargetWeight } = computeProgressiveOverload(e);
         return { ...e, successful, nextTargetWeight };
-      }) });
+      }) }));
     if (activeStorage.current !== storage) throw new Error("계정이 바뀌었어요.");
     update((prev) => ({ ...prev, hasCloudHistory: true,
       routines: prev.routines.map((r) => r.id === result.routine?.id ? result.routine : r) }));
@@ -264,42 +266,44 @@ export function NextSetProvider({ children }: { children: ReactNode }) {
       reason: !e.successful && (e.nextTargetWeight !== e.targetWeight || computeProgressiveOverload(e).successful)
         ? "최신 루틴의 목표 무게를 유지했어요." : computeProgressiveOverload(e).reason,
     })) };
-  }, [storage, data.routines, update]);
+  }, [storage, data.routines, update, runWithLoading]);
 
   const resetAllData = useCallback(async () => {
     if (!storage) throw new Error("저장소를 사용할 수 없어요.");
-    await storage.resetAll();
+    await runWithLoading("데이터를 초기화하는 중…", () => storage.resetAll());
     historyGeneration.current++;
     update(() => emptyCore);
     setHistory({ storage, sessions: [], full: true });
-  }, [storage, update]);
+  }, [storage, update, runWithLoading]);
 
   const applyDefaultRoutinesAndSchedule = useCallback(async () => {
     if (!storage) throw new Error("저장소를 사용할 수 없어요.");
     const routines = createSampleRoutines();
     const weeklySchedule = createSampleSchedule(routines);
-    await storage.replaceRoutinesAndSchedule(routines, weeklySchedule);
+    await runWithLoading("기본 루틴을 적용하는 중…", () => storage.replaceRoutinesAndSchedule(routines, weeklySchedule));
     clearBundledDefaultDismissed();
     update((prev) => ({ ...prev, routines, weeklySchedule }));
-  }, [storage, update]);
+  }, [storage, update, runWithLoading]);
 
   const exportJson = useCallback(async () => {
     if (!storage || !ready) throw new Error("데이터를 아직 불러오지 못했어요.");
-    const [{ routines, weeklySchedule, weightLogs }, workoutSessions] = await Promise.all([
-      storage.loadCore(), storage.loadWorkoutSessions(),
-    ]);
+    const [{ routines, weeklySchedule, weightLogs }, workoutSessions] =
+      await runWithLoading("백업 파일을 준비하는 중…", () => Promise.all([
+        storage.loadCore(), storage.loadWorkoutSessions(),
+      ]));
     const payload: NextSetExport = { version: 1, exportedAt: nowIso(), routines, weeklySchedule, workoutSessions, weightLogs };
     return JSON.stringify(payload, null, 2);
-  }, [storage, ready]);
+  }, [storage, ready, runWithLoading]);
 
   const importJson = useCallback(async (json: string) => {
     if (!storage || !ready) throw new Error("데이터를 아직 불러오지 못했어요.");
     const { routines, weeklySchedule, workoutSessions, weightLogs } = parseNextSetBackup(json);
-    await storage.replaceAll({ routines, weeklySchedule, workoutSessions, weightLogs });
+    await runWithLoading("백업을 복원하는 중…", () =>
+      storage.replaceAll({ routines, weeklySchedule, workoutSessions, weightLogs }));
     historyGeneration.current++;
     update(() => ({ routines, weeklySchedule, weightLogs, hasCloudHistory: workoutSessions.length > 0 }));
     setHistory({ storage, sessions: workoutSessions, full: true });
-  }, [storage, ready, update]);
+  }, [storage, ready, update, runWithLoading]);
 
   return (
     <NextSetContext.Provider value={{ ...data, ready, historyReady, workoutSessions,

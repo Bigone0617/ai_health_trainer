@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Noto_Sans_KR } from "next/font/google";
+import { AsyncLoadingProvider } from "@/providers/async-loading-provider";
 import { AuthProvider } from "@/providers/auth-provider";
 import { NextSetProvider } from "@/providers/nextset-provider";
 import { AppFrame } from "@/components/AppFrame";
@@ -35,11 +36,13 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-full font-sans" suppressHydrationWarning>
-        <AuthProvider>
-          <NextSetProvider>
-            <AppFrame>{children}</AppFrame>
-          </NextSetProvider>
-        </AuthProvider>
+        <AsyncLoadingProvider>
+          <AuthProvider>
+            <NextSetProvider>
+              <AppFrame>{children}</AppFrame>
+            </NextSetProvider>
+          </AuthProvider>
+        </AsyncLoadingProvider>
       </body>
     </html>
   );

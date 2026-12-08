@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Card } from "@/components/Card";
@@ -71,9 +72,7 @@ export default function HomePage() {
 
   if (!ready) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-        불러오는 중…
-      </div>
+      <LoadingIndicator />
     );
   }
 

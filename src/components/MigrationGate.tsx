@@ -14,11 +14,13 @@ import {
 } from "@/lib/storageKeys";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { isSupabasePublicConfigured } from "@/lib/supabase/publicEnv";
+import { useAsyncLoading } from "@/providers/async-loading-provider";
 import { useAuth } from "@/providers/auth-provider";
 import { useNextSet } from "@/providers/nextset-provider";
 
 export function MigrationGate() {
   const pathname = usePathname();
+  const runWithLoading = useAsyncLoading();
   const { user, loading: authLoading } = useAuth();
   const { ready, reloadFromStorage, routines, weeklySchedule, workoutSessions, weightLogs, hasCloudHistory } =
     useNextSet();
@@ -88,10 +90,10 @@ export function MigrationGate() {
         throw new Error("Supabase가 설정되지 않았습니다.");
       }
       const client = createSupabaseBrowserClient();
-      await migrateLocalIntoSupabase(client, user.id, {
-        fillMissingScheduleDays: true,
+      await runWithLoading("운동 데이터를 동기화하는 중…", async () => {
+        await migrateLocalIntoSupabase(client, user.id, { fillMissingScheduleDays: true });
+        await reloadFromStorage();
       });
-      await reloadFromStorage();
       markResolved();
     } catch (e) {
       console.error(e);

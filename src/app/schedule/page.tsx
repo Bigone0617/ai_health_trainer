@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import { Card } from "@/components/Card";
 import { SCHEDULE_DAYS } from "@/lib/scheduleLabels";
 import type { ScheduleDayKey } from "@/lib/types";
@@ -10,9 +11,7 @@ export default function SchedulePage() {
 
   if (!ready) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
-        불러오는 중…
-      </div>
+      <LoadingIndicator />
     );
   }
 
