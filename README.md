@@ -34,7 +34,7 @@ npm start
 
 ## Vercel 배포
 
-게스트만 쓸 때는 **환경 변수 없이** 배포할 수 있습니다. **클라우드·Kakao 로그인**을 쓰려면 Vercel Production에 `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`를 넣고, Kakao 리다이렉트 URI와 맞추려면 **`NEXT_PUBLIC_SITE_URL`**(배포 도메인, 예: `https://xxx.vercel.app`)도 넣는 것을 권장합니다. 자세한 내용은 루트 **`.env`**(주석 템플릿), **`.env.example`**, `next.config.ts`의 `loadEnvConfig` 설명을 참고하세요. 스키마는 **`supabase/migrations/0001_nextset_core.sql`** 입니다.
+게스트만 쓸 때는 **환경 변수 없이** 배포할 수 있습니다. **클라우드·Kakao 로그인**을 쓰려면 Vercel Production에 `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`를 넣고, Kakao 리다이렉트 URI와 맞추려면 **`NEXT_PUBLIC_SITE_URL`**(배포 도메인, 예: `https://xxx.vercel.app`)도 넣는 것을 권장합니다. 자세한 내용은 루트 **`.env`**(주석 템플릿), **`.env.example`**, `next.config.ts`의 `loadEnvConfig` 설명을 참고하세요. 스키마는 `supabase/migrations/`에 있어요. 기존 스키마에 `20261208024114_nextset_safe_workout.sql`을 적용한 뒤 이 버전을 배포해야 로그인 사용자의 운동 완료와 JSON 복원이 동작해요. 운영 적용 전 백업하고 스테이징에서 먼저 검증하세요.
 
 ### GitHub 등에 올린 뒤 (권장)
 
@@ -94,6 +94,13 @@ vercel
 2. **OAuth**: `.env.local`에 Supabase URL·anon 키 설정 → 대시보드에 리다이렉트 URL 등록 → `/login`에서 Google 또는 Kakao → 홈으로 돌아온 뒤 상단에 **클라우드 동기화 사용 중**이 보이는지 확인.
 3. **마이그레이션**: 게스트로 데이터 만든 뒤 같은 브라우저에서 로그인 → 모달에서 **지금 동기화** 또는 **이 기기 데이터를 계정에 합치기** → 루틴·기록이 클라우드에 반영되는지 확인. 로컬 `nextset:*` 키는 그대로 두는 것이 목표입니다.
 4. **충돌**: 클라우드에 이미 데이터가 있는 계정으로, 로컬에도 게스트 데이터가 있는 상태에서 로그인 → **이 기기 데이터를 계정에 합치기** / **클라우드 데이터만 사용** / **나중에** 각각 확인.
+
+## 저장과 회귀 테스트
+
+- 오늘 운동은 체크한 세트만 저장해요. 계획한 모든 세트가 목표를 충족할 때만 증량해요. 저장 실패 후 재시도는 기존 운동 완료 ID를 사용해요.
+- 게스트의 기존 개별 저장 키는 읽을 수 있고, 변경 데이터는 단일 묶음 `nextset:data:v2`에 저장해요. 클라우드의 일반 저장은 해당 항목만 수정해요. JSON 가져오기는 검증과 확인 후 현재 저장소를 교체해요. 게스트 기록을 계정에 합칠 때는 기존 클라우드의 같은 날짜 체중과 배정된 요일을 유지해요.
+- 오늘 운동은 최근 10일 기록만 별도로 불러와요. 전체 기록은 기록 페이지나 JSON 백업에서 페이지 단위로 읽어요. 브라우저 Performance 항목 `nextset:workout-usable`, `nextset:set-tap`, `nextset:workout-save`를 비교할 수 있어요.
+- `npm test`로 합성 기록, 백업, 동기화 회귀 테스트를 실행해요. `tests/workout-rpc.sql`은 두 마이그레이션을 적용한 **폐기 가능한 테스트 DB 전용**이에요. 실기기에서는 화면 복귀 시 타이머와 잠금화면 알림을 구분해서 확인하세요.
 
 ## 참고 코드 위치
 

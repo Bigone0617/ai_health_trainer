@@ -7,12 +7,23 @@ export type WorkoutDataBundle = {
   weightLogs: WeightLog[];
 };
 
-/** 화면은 NextSet 컨텍스트만 쓰고, 프로바이더가 여기로 저장을 위임합니다. */
+export type WorkoutCore = Omit<WorkoutDataBundle, "workoutSessions"> & {
+  hasCloudHistory: boolean;
+};
+
 export type WorkoutStoragePort = {
-  loadAll(): Promise<WorkoutDataBundle>;
-  saveRoutines(routines: Routine[]): Promise<void>;
+  loadCore(): Promise<WorkoutCore>;
+  loadWorkoutSessions(since?: string): Promise<WorkoutSession[]>;
+  seedRoutines(routines: Routine[]): Promise<void>;
+  seedSchedule(schedule: WeeklySchedule): Promise<void>;
+  upsertRoutines(routines: Routine[]): Promise<void>;
+  deleteRoutine(id: string): Promise<void>;
   saveWeeklySchedule(schedule: WeeklySchedule): Promise<void>;
-  saveWorkoutSessions(sessions: WorkoutSession[]): Promise<void>;
-  saveWeightLogs(logs: WeightLog[]): Promise<void>;
+  patchSchedule(schedule: WeeklySchedule): Promise<void>;
+  upsertWeightLog(log: WeightLog): Promise<WeightLog>;
+  deleteWeightLog(id: string): Promise<void>;
+  commitWorkout(session: WorkoutSession): Promise<{ session: WorkoutSession; routine: Routine | null }>;
+  replaceRoutinesAndSchedule(routines: Routine[], schedule: WeeklySchedule): Promise<void>;
+  replaceAll(data: WorkoutDataBundle): Promise<void>;
   resetAll(): Promise<void>;
 };

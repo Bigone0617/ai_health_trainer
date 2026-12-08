@@ -41,11 +41,10 @@ export default function WeightPage() {
     );
   }
 
-  const onSave = () => {
+  const onSave = async () => {
     const n = Number(weight.replace(",", "."));
     if (!Number.isFinite(n) || n <= 0) return;
-    upsertWeightForDate(date, n);
-    setWeight("");
+    if (await upsertWeightForDate(date, n)) setWeight("");
   };
 
   return (

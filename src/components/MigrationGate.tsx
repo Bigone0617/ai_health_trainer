@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
   hasMeaningfulCloudData,
@@ -20,9 +20,10 @@ import { useNextSet } from "@/providers/nextset-provider";
 export function MigrationGate() {
   const pathname = usePathname();
   const { user, loading: authLoading } = useAuth();
-  const { ready, reloadFromStorage, routines, workoutSessions, weightLogs } =
+  const { ready, reloadFromStorage, routines, weeklySchedule, workoutSessions, weightLogs, hasCloudHistory } =
     useNextSet();
   const [busy, setBusy] = useState(false);
+  const syncing = useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [dismissTick, setDismissTick] = useState(0);
 
@@ -34,7 +35,7 @@ export function MigrationGate() {
     if (typeof window === "undefined") {
       return { open: false, conflict: false };
     }
-    if (sessionStorage.getItem(SESSION_MIGRATION_DISMISS)) {
+    if (sessionStorage.getItem(`${SESSION_MIGRATION_DISMISS}:${user.id}`)) {
       return { open: false, conflict: false };
     }
     const local = readLocalGuestSnapshot();
@@ -44,9 +45,9 @@ export function MigrationGate() {
     if (localStorage.getItem(migrationUiResolvedKey(user.id)) === "1") {
       return { open: false, conflict: false };
     }
-    const cloudHas = hasMeaningfulCloudData({
+    const cloudHas = hasCloudHistory || Object.values(weeklySchedule).some(Boolean) || hasMeaningfulCloudData({
       routines,
-      weeklySchedule: {},
+      weeklySchedule,
       workoutSessions,
       weightLogs,
     });
@@ -57,6 +58,8 @@ export function MigrationGate() {
     user,
     ready,
     routines,
+    weeklySchedule,
+    hasCloudHistory,
     workoutSessions,
     weightLogs,
     dismissTick,
@@ -70,13 +73,14 @@ export function MigrationGate() {
   };
 
   const dismissSession = () => {
-    sessionStorage.setItem(SESSION_MIGRATION_DISMISS, "1");
+    if (user?.id) sessionStorage.setItem(`${SESSION_MIGRATION_DISMISS}:${user.id}`, "1");
     setMessage(null);
     setDismissTick((n) => n + 1);
   };
 
-  const runSync = async (overwriteSchedule: boolean) => {
-    if (!user) return;
+  const runSync = async () => {
+    if (!user || syncing.current) return;
+    syncing.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -85,22 +89,22 @@ export function MigrationGate() {
       }
       const client = createSupabaseBrowserClient();
       await migrateLocalIntoSupabase(client, user.id, {
-        overwriteWeeklyScheduleWithLocal: overwriteSchedule,
+        fillMissingScheduleDays: true,
       });
-      setMessage("동기화했어요.");
-      markResolved();
       await reloadFromStorage();
+      markResolved();
     } catch (e) {
       console.error(e);
       setMessage("동기화에 실패했어요. 다시 시도해 주세요.");
     } finally {
+      syncing.current = false;
       setBusy(false);
     }
   };
 
   const onCloudOnly = () => {
     markResolved();
-    void reloadFromStorage();
+    // Current cloud data is already loaded. Do not re-fetch on dismissal.
   };
 
   if (!open) return null;
@@ -124,12 +128,12 @@ export function MigrationGate() {
         </p>
         {conflict && (
           <p className="mt-2 text-sm font-medium text-amber-800 dark:text-amber-200">
-            이미 클라우드에 데이터가 있어요. 이 기기 데이터를 계정에 합칠지,
-            클라우드만 둘지 선택해 주세요.
+            이미 클라우드에 데이터가 있어요. 합쳐도 계정에 저장된 같은 날짜의
+            체중은 유지되고, 주간 스케줄은 배정이 비어 있는 요일만 채워져요.
           </p>
         )}
         {message && (
-          <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">
+          <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">
             {message}
           </p>
         )}
@@ -137,7 +141,7 @@ export function MigrationGate() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => void runSync(true)}
+            onClick={() => void runSync()}
             className="min-h-[44px] rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
             {conflict ? "이 기기 데이터를 계정에 합치기" : "지금 동기화"}

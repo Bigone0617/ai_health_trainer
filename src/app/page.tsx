@@ -77,11 +77,10 @@ export default function HomePage() {
     );
   }
 
-  const onSaveWeight = () => {
+  const onSaveWeight = async () => {
     const n = Number(weightInput.replace(",", "."));
     if (!Number.isFinite(n) || n <= 0) return;
-    upsertWeightForDate(todayStr, n);
-    setWeightInput("");
+    if (await upsertWeightForDate(todayStr, n)) setWeightInput("");
   };
 
   return (

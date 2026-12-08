@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Routine, RoutineExercise } from "../types";
 import type { WeeklySchedule, WorkoutSession, WeightLog } from "../types";
-import type { WorkoutStoragePort, WorkoutDataBundle } from "./types";
+import type { WorkoutStoragePort, WorkoutCore } from "./types";
 import { workoutSessionVolume } from "../workoutStats";
 
 type RoutineRow = {
@@ -71,7 +71,7 @@ function weeklyRowToSchedule(row: WeeklyRow | null): WeeklySchedule {
   const s: WeeklySchedule = {};
   for (const d of DAYS) {
     const v = row[d];
-    if (v !== null && v !== undefined) s[d] = v;
+    s[d] = v ?? null;
   }
   return s;
 }
@@ -97,187 +97,134 @@ function weightRowToLog(row: WeightRow): WeightLog {
   };
 }
 
+function routineToRow(routine: Routine) {
+  return { id: routine.id, name: routine.name, exercises: routine.exercises,
+    created_at: routine.createdAt, updated_at: routine.updatedAt };
+}
+
+function sessionToRow(session: WorkoutSession) {
+  return { id: session.id, routine_id: session.routineId || null, routine_name: session.routineName,
+    date: session.date, exercises: session.exercises, completed_at: session.completedAt,
+    total_volume: workoutSessionVolume(session) };
+}
+
+const PAGE_SIZE = 200;
+
 export function createSupabaseWorkoutStorage(
   client: SupabaseClient,
   userId: string
 ): WorkoutStoragePort {
   return {
-    async loadAll(): Promise<WorkoutDataBundle> {
-      const [rRes, wRes, sRes, wlRes] = await Promise.all([
-        client
-          .from("routines")
-          .select("*")
-          .eq("user_id", userId)
-          .order("updated_at", { ascending: false }),
-        client
-          .from("weekly_schedules")
-          .select("*")
-          .eq("user_id", userId)
-          .maybeSingle(),
-        client
-          .from("workout_sessions")
-          .select("*")
-          .eq("user_id", userId)
-          .order("completed_at", { ascending: false }),
-        client
-          .from("weight_logs")
-          .select("*")
-          .eq("user_id", userId)
-          .order("date", { ascending: false }),
+    async loadCore(): Promise<WorkoutCore> {
+      const [r, w, wl, history] = await Promise.all([
+        client.from("routines").select("*").eq("user_id", userId).order("updated_at", { ascending: false }),
+        client.from("weekly_schedules").select("*").eq("user_id", userId).maybeSingle(),
+        client.from("weight_logs").select("*").eq("user_id", userId).order("date", { ascending: false }),
+        client.from("workout_sessions").select("id").eq("user_id", userId).limit(1),
       ]);
-
-      if (rRes.error) throw rRes.error;
-      if (wRes.error) throw wRes.error;
-      if (sRes.error) throw sRes.error;
-      if (wlRes.error) throw wlRes.error;
-
-      const routines = (rRes.data as RoutineRow[] | null)?.map(rowToRoutine) ?? [];
-      const weeklySchedule = weeklyRowToSchedule(wRes.data as WeeklyRow | null);
-      const workoutSessions =
-        (sRes.data as SessionRow[] | null)?.map(sessionRowToSession) ?? [];
-      const weightLogs = (wlRes.data as WeightRow[] | null)?.map(weightRowToLog) ?? [];
-
-      return { routines, weeklySchedule, workoutSessions, weightLogs };
+      for (const result of [r, w, wl, history]) if (result.error) throw result.error;
+      return {
+        routines: (r.data as RoutineRow[] | null)?.map(rowToRoutine) ?? [],
+        weeklySchedule: weeklyRowToSchedule(w.data as WeeklyRow | null),
+        weightLogs: (wl.data as WeightRow[] | null)?.map(weightRowToLog) ?? [],
+        hasCloudHistory: Boolean(history.data?.length),
+      };
     },
 
-    async saveRoutines(routines) {
-      const { data: existing } = await client
-        .from("routines")
-        .select("id")
-        .eq("user_id", userId);
-      const keep = new Set(routines.map((r) => r.id));
-      const toRemove =
-        existing?.map((r) => r.id).filter((id) => !keep.has(id)) ?? [];
-      if (toRemove.length) {
-        const { error } = await client.from("routines").delete().in("id", toRemove);
+    async loadWorkoutSessions(since) {
+      const sessions: WorkoutSession[] = [];
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        let query = client.from("workout_sessions").select("*").eq("user_id", userId);
+        if (since) query = query.gte("date", since);
+        const { data, error } = await query.order("completed_at", { ascending: false })
+          .order("id", { ascending: false }).range(offset, offset + PAGE_SIZE - 1);
         if (error) throw error;
+        const rows = (data ?? []) as SessionRow[];
+        sessions.push(...rows.map(sessionRowToSession));
+        if (rows.length < PAGE_SIZE) return sessions;
       }
-      if (routines.length === 0) return;
-      const rows = routines.map((r) => ({
-        id: r.id,
-        user_id: userId,
-        name: r.name,
-        exercises: r.exercises,
-        created_at: r.createdAt,
-        updated_at: r.updatedAt,
-      }));
-      const { error } = await client.from("routines").upsert(rows, {
-        onConflict: "id",
-      });
+    },
+
+    async seedRoutines(routines) {
+      const { error } = await client.from("routines").upsert(
+        routines.map((routine) => ({ ...routineToRow(routine), user_id: userId })),
+        { onConflict: "id", ignoreDuplicates: true }
+      );
+      if (error) throw error;
+    },
+
+    async seedSchedule(schedule) {
+      const { error } = await client.from("weekly_schedules").upsert(
+        { user_id: userId, ...schedule }, { onConflict: "user_id", ignoreDuplicates: true }
+      );
+      if (error) throw error;
+    },
+
+    async upsertRoutines(routines) {
+      if (!routines.length) return;
+      const { error } = await client.from("routines").upsert(
+        routines.map((routine) => ({ ...routineToRow(routine), user_id: userId })), { onConflict: "id" }
+      );
+      if (error) throw error;
+    },
+
+    async deleteRoutine(id) {
+      const { error } = await client.from("routines").delete().eq("user_id", userId).eq("id", id);
       if (error) throw error;
     },
 
     async saveWeeklySchedule(schedule) {
-      const { data: row } = await client
-        .from("weekly_schedules")
-        .select("id")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      const payload = {
-        user_id: userId,
-        monday: schedule.monday ?? null,
-        tuesday: schedule.tuesday ?? null,
-        wednesday: schedule.wednesday ?? null,
-        thursday: schedule.thursday ?? null,
-        friday: schedule.friday ?? null,
-        saturday: schedule.saturday ?? null,
-        sunday: schedule.sunday ?? null,
-        updated_at: new Date().toISOString(),
-      };
-
-      if (row?.id) {
-        const { error } = await client
-          .from("weekly_schedules")
-          .update(payload)
-          .eq("id", row.id);
-        if (error) throw error;
-      } else {
-        const { error } = await client.from("weekly_schedules").insert({
-          ...payload,
-          created_at: new Date().toISOString(),
-        });
-        if (error) throw error;
-      }
+      await this.patchSchedule(Object.fromEntries(DAYS.map((day) => [day, schedule[day] ?? null])));
     },
 
-    async saveWorkoutSessions(sessions) {
-      const { data: existing } = await client
-        .from("workout_sessions")
-        .select("id")
-        .eq("user_id", userId);
-      const keep = new Set(sessions.map((s) => s.id));
-      const toRemove =
-        existing?.map((r) => r.id).filter((id) => !keep.has(id)) ?? [];
-      if (toRemove.length) {
-        const { error } = await client
-          .from("workout_sessions")
-          .delete()
-          .in("id", toRemove);
-        if (error) throw error;
-      }
-      if (sessions.length === 0) return;
-      const rows = sessions.map((s) => ({
-        id: s.id,
-        user_id: userId,
-        routine_id: s.routineId || null,
-        routine_name: s.routineName,
-        date: s.date,
-        exercises: s.exercises,
-        total_volume: workoutSessionVolume(s),
-        completed_at: s.completedAt,
-      }));
-      const { error } = await client.from("workout_sessions").upsert(rows, {
-        onConflict: "id",
+    async patchSchedule(schedule) {
+      const { error } = await client.from("weekly_schedules").upsert({
+        user_id: userId, ...schedule, updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id" });
+      if (error) throw error;
+    },
+
+    async upsertWeightLog(log) {
+      const { data, error } = await client.from("weight_logs").upsert({
+        user_id: userId, date: log.date, weight: log.weight, updated_at: log.updatedAt,
+      }, { onConflict: "user_id,date" }).select().single();
+      if (error) throw error;
+      return weightRowToLog(data as WeightRow);
+    },
+
+    async deleteWeightLog(id) {
+      const { error } = await client.from("weight_logs").delete().eq("user_id", userId).eq("id", id);
+      if (error) throw error;
+    },
+
+    async commitWorkout(session) {
+      const { data, error } = await client.rpc("nextset_commit_workout", { p_session: sessionToRow(session) });
+      if (error) throw error;
+      const saved = data as { session: SessionRow; routine: RoutineRow | null };
+      return { session: sessionRowToSession(saved.session), routine: saved.routine ? rowToRoutine(saved.routine) : null };
+    },
+
+    async replaceAll(data) {
+      const { error } = await client.rpc("nextset_replace_data", {
+        p_routines: data.routines.map(routineToRow),
+        p_schedule: data.weeklySchedule,
+        p_sessions: data.workoutSessions.map(sessionToRow),
+        p_weights: data.weightLogs.map((log) => ({
+          id: log.id, date: log.date, weight: log.weight, created_at: log.createdAt, updated_at: log.updatedAt,
+        })),
       });
       if (error) throw error;
     },
 
-    async saveWeightLogs(logs) {
-      const { data: existing } = await client
-        .from("weight_logs")
-        .select("id")
-        .eq("user_id", userId);
-      const keep = new Set(logs.map((l) => l.id));
-      const toRemove =
-        existing?.map((r) => r.id).filter((id) => !keep.has(id)) ?? [];
-      if (toRemove.length) {
-        const { error } = await client.from("weight_logs").delete().in("id", toRemove);
-        if (error) throw error;
-      }
-      if (logs.length === 0) return;
-      const rows = logs.map((l) => ({
-        id: l.id,
-        user_id: userId,
-        date: l.date,
-        weight: l.weight,
-        created_at: l.createdAt,
-        updated_at: l.updatedAt,
-      }));
-      const { error } = await client.from("weight_logs").upsert(rows, {
-        onConflict: "id",
+    async replaceRoutinesAndSchedule(routines, schedule) {
+      const { error } = await client.rpc("nextset_replace_data", {
+        p_routines: routines.map(routineToRow), p_schedule: schedule, p_sessions: null, p_weights: null,
       });
       if (error) throw error;
     },
 
     async resetAll() {
-      const { error: e1 } = await client
-        .from("workout_sessions")
-        .delete()
-        .eq("user_id", userId);
-      if (e1) throw e1;
-      const { error: e2 } = await client
-        .from("weekly_schedules")
-        .delete()
-        .eq("user_id", userId);
-      if (e2) throw e2;
-      const { error: e3 } = await client
-        .from("weight_logs")
-        .delete()
-        .eq("user_id", userId);
-      if (e3) throw e3;
-      const { error: e4 } = await client.from("routines").delete().eq("user_id", userId);
-      if (e4) throw e4;
+      await this.replaceAll({ routines: [], weeklySchedule: {}, workoutSessions: [], weightLogs: [] });
     },
   };
 }

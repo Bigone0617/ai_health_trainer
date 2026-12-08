@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
+import { oauthCallbackDestination } from "@/lib/env/oauthCallbackDestination";
 import {
   getSupabasePublicAnonKey,
   getSupabasePublicUrl,
@@ -15,7 +16,7 @@ import {
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/";
+  const destination = oauthCallbackDestination(searchParams.get("next"), origin);
 
   const url = getSupabasePublicUrl();
   const anon = getSupabasePublicAnonKey();
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
   }
 
   if (code) {
-    const redirect = NextResponse.redirect(new URL(next, origin));
+    const redirect = NextResponse.redirect(destination);
     const supabase = createServerClient(url, anon, {
       cookies: {
         getAll() {

@@ -21,6 +21,7 @@ import {
   scheduleRestEndInServiceWorker,
   showRestEndedNotification,
 } from "@/lib/restEndNotification";
+import { collectCompletedExercises } from "@/lib/collectCompletedExercises";
 import { loadRestSeconds } from "@/lib/restTimerSettings";
 import { useWorkoutScrollRestore } from "@/lib/useWorkoutScrollRestore";
 import {
@@ -97,16 +98,21 @@ function WorkoutRoutineInputs({
     () => buildLastWeekSetsByExercise(lastWeekSession, routine),
     [lastWeekSession, routine]
   );
-  const [inputs, setInputs] = useState<Record<string, SetInput[]>>(() => {
-    const d = loadWorkoutDraft(routine.id, todayStr, routine);
-    return d?.inputs ?? buildInitialInputs(routine);
-  });
-  const [setChecks, setSetChecks] = useState<Record<string, boolean[]>>(
-    () => {
-      const d = loadWorkoutDraft(routine.id, todayStr, routine);
-      return d?.setChecks ?? buildInitialChecks(routine);
-    }
+  const [initialDraft] = useState(() => loadWorkoutDraft(routine.id, todayStr, routine));
+  const [inputs, setInputs] = useState(() => initialDraft?.inputs ?? buildInitialInputs(routine));
+  const [setChecks, setSetChecks] = useState(() => initialDraft?.setChecks ?? buildInitialChecks(routine));
+  const [completionId, setCompletionId] = useState(initialDraft?.completionId);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(
+    initialDraft?.completionId ? "저장 결과를 확인하지 못했어요. 같은 기록을 다시 확인해 주세요." : null
   );
+  const savingRef = useRef(false);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    performance.clearMarks("nextset:workout-usable");
+    performance.mark("nextset:workout-usable");
+  }, []);
   const [restSession, setRestSession] = useState<{
     endsAt: number;
     totalSec: number;
@@ -209,7 +215,7 @@ function WorkoutRoutineInputs({
       if (left <= 0) {
         if (!restEndNotifiedRef.current) {
           restEndNotifiedRef.current = true;
-          void showRestEndedNotification();
+          void showRestEndedNotification(s.endsAt);
         }
         if (!hideAfterZeroRef.current) {
           hideAfterZeroRef.current = true;
@@ -264,35 +270,32 @@ function WorkoutRoutineInputs({
     };
   }, [routine.id, todayStr, clearHideRestTimeout]);
 
-  const draftRef = useRef({ inputs, setChecks });
+  const draftRef = useRef({ inputs, setChecks, completionId });
   useEffect(() => {
-    draftRef.current = { inputs, setChecks };
-  }, [inputs, setChecks]);
+    draftRef.current = { inputs, setChecks, completionId };
+  }, [inputs, setChecks, completionId]);
+
+  const flushDraft = useCallback(() => {
+    if (!submittedRef.current) saveWorkoutDraft(routine.id, todayStr, draftRef.current);
+  }, [routine.id, todayStr]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => {
-      saveWorkoutDraft(routine.id, todayStr, {
-        inputs: draftRef.current.inputs,
-        setChecks: draftRef.current.setChecks,
-      });
-    }, 400);
-    return () => window.clearTimeout(id);
-  }, [inputs, setChecks, routine.id, todayStr]);
+    const timer = window.setTimeout(flushDraft, 400);
+    return () => window.clearTimeout(timer);
+  }, [inputs, setChecks, completionId, flushDraft]);
 
   useEffect(() => {
-    const flush = () => {
-      saveWorkoutDraft(routine.id, todayStr, draftRef.current);
-    };
     const onVis = () => {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "hidden") flushDraft();
     };
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", flushDraft);
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", flushDraft);
       document.removeEventListener("visibilitychange", onVis);
+      flushDraft();
     };
-  }, [routine.id, todayStr]);
+  }, [flushDraft]);
 
   const startRestTimer = useCallback(() => {
     clearHideRestTimeout();
@@ -345,6 +348,11 @@ function WorkoutRoutineInputs({
 
   const toggleSetDone = useCallback(
     (exerciseId: string, setIndex: number, checked: boolean) => {
+      const tapStarted = performance.now();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        performance.clearMeasures("nextset:set-tap");
+        performance.measure("nextset:set-tap", { start: tapStarted });
+      }));
       setSetChecks((prev) => {
         const row = [...(prev[exerciseId] ?? [])];
         row[setIndex] = checked;
@@ -356,50 +364,42 @@ function WorkoutRoutineInputs({
   );
 
   const onComplete = async () => {
-    const exercises = sortExercises(routine.exercises).map((ex) => {
-      const rows = inputs[ex.id];
-      if (!rows || rows.length !== ex.sets) {
-        throw new Error("세트 입력이 비어 있어요.");
-      }
-      const sets = rows.map((row, i) => ({
-        setNumber: i + 1,
-        targetWeight: ex.targetWeight,
-        targetReps: ex.targetReps,
-        actualWeight: Number(row.actualWeight.replace(",", ".")),
-        actualReps: Number(row.actualReps.replace(",", ".")),
-      }));
-      return {
-        routineExerciseId: ex.id,
-        name: ex.name,
-        targetReps: ex.targetReps,
-        targetWeight: ex.targetWeight,
-        incrementWeight: ex.incrementWeight,
-        sets,
-      };
-    });
-
-    if (
-      exercises.some((ex) =>
-        ex.sets.some(
-          (s) =>
-            !Number.isFinite(s.actualWeight) ||
-            !Number.isFinite(s.actualReps) ||
-            s.actualWeight < 0 ||
-            s.actualReps < 0
-        )
-      )
-    ) {
-      alert("모든 세트에 올바른 숫자를 입력해 주세요.");
+    if (savingRef.current || submittedRef.current) return;
+    const result = collectCompletedExercises(routine, inputs, setChecks);
+    if ("error" in result) {
+      setSaveError(result.error);
       return;
     }
 
-    const { summary } = await completeWorkout({
-      routineId: routine.id,
-      date: todayStr,
-      exercises,
-    });
-    clearWorkoutDraft(routine.id, todayStr);
-    onCompleted(summary);
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    const started = performance.now();
+    try {
+      const id = draftRef.current.completionId ?? crypto.randomUUID();
+      const pending = { inputs, setChecks, completionId: id };
+      draftRef.current = pending;
+      saveWorkoutDraft(routine.id, todayStr, pending);
+      setCompletionId(id);
+      const { summary } = await completeWorkout({
+        completionId: id,
+        routineId: routine.id,
+        date: todayStr,
+        exercises: result.exercises,
+      });
+      submittedRef.current = true;
+      skipRestTimer();
+      clearWorkoutDraft(routine.id, todayStr);
+      onCompleted(summary);
+    } catch (error) {
+      console.error(error);
+      setSaveError("저장 결과를 확인하지 못했어요. 입력은 그대로 두었으니 다시 시도해 주세요.");
+    } finally {
+      performance.clearMeasures("nextset:workout-save");
+      performance.measure("nextset:workout-save", { start: started });
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -518,6 +518,9 @@ function WorkoutRoutineInputs({
                         id={`w-${ex.id}-${idx}`}
                         type="number"
                         inputMode="decimal"
+                        min={0}
+                        step="any"
+                        disabled={saving || Boolean(completionId)}
                         className="mt-1 w-full min-h-[48px] rounded-lg border border-zinc-200 bg-white px-3 text-lg outline-none ring-emerald-500 focus:ring-2 dark:border-zinc-700 dark:bg-zinc-900"
                         value={row.actualWeight}
                         onChange={(e) =>
@@ -538,6 +541,9 @@ function WorkoutRoutineInputs({
                         id={`r-${ex.id}-${idx}`}
                         type="number"
                         inputMode="numeric"
+                        min={0}
+                        step={1}
+                        disabled={saving || Boolean(completionId)}
                         className="mt-1 w-full min-h-[48px] rounded-lg border border-zinc-200 bg-white px-3 text-lg outline-none ring-emerald-500 focus:ring-2 dark:border-zinc-700 dark:bg-zinc-900"
                         value={row.actualReps}
                         onChange={(e) =>
@@ -555,6 +561,7 @@ function WorkoutRoutineInputs({
                         id={`done-${ex.id}-${idx}`}
                         type="checkbox"
                         checked={checks[idx] ?? false}
+                        disabled={saving || Boolean(completionId)}
                         onChange={(e) =>
                           toggleSetDone(ex.id, idx, e.target.checked)
                         }
@@ -573,13 +580,20 @@ function WorkoutRoutineInputs({
         );
       })}
 
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        완료로 체크한 세트만 저장돼요. 계획한 세트를 모두 달성해야 목표 무게가 올라가요.
+      </p>
+      {saveError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{saveError}</p>}
       <button
         type="button"
-        onClick={onComplete}
-        className="min-h-[56px] rounded-2xl bg-emerald-600 text-lg font-semibold text-white hover:bg-emerald-700"
+        onClick={() => void onComplete()}
+        disabled={saving || !workoutScrollEnabled}
+        aria-busy={saving}
+        className="min-h-[56px] scroll-mb-64 rounded-2xl bg-emerald-600 text-lg font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
       >
-        운동 완료
+        {saving ? "저장 중…" : completionId ? "저장 다시 시도" : "운동 완료"}
       </button>
+      {restSecondsLeft !== null && <div className="h-48" aria-hidden="true" />}
     </>
   );
 }
@@ -597,6 +611,7 @@ function WorkoutTodayContent() {
     ? routines.find((r) => r.id === routineId)
     : null;
 
+  const [completionRevision, setCompletionRevision] = useState(0);
   const [summary, setSummary] = useState<WorkoutCompletionSummaryItem[] | null>(
     null
   );
@@ -655,10 +670,13 @@ function WorkoutTodayContent() {
       </div>
 
       <WorkoutRoutineInputs
-        key={`${routine.id}-${routine.updatedAt}`}
+        key={`${routine.id}-${routine.updatedAt}-${completionRevision}`}
         routine={routine}
         todayStr={todayStr}
-        onCompleted={setSummary}
+        onCompleted={(value) => {
+          setSummary(value);
+          setCompletionRevision((revision) => revision + 1);
+        }}
       />
 
       {summary && (

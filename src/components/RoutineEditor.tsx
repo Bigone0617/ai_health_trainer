@@ -148,7 +148,9 @@ export function RoutineEditor({
     );
   };
 
-  const onSave = () => {
+  const [saving, setSaving] = useState(false);
+  const onSave = async () => {
+    if (saving) return;
     const parsed: RoutineExercise[] = [];
     for (const row of exercises) {
       const p = parseDraft(row);
@@ -169,8 +171,12 @@ export function RoutineEditor({
       createdAt: initialRoutine?.createdAt ?? t,
       updatedAt: t,
     };
-    upsertRoutine(routine);
-    router.push("/routines");
+    setSaving(true);
+    try {
+      if (await upsertRoutine(routine)) router.push("/routines");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -317,7 +323,8 @@ export function RoutineEditor({
 
       <button
         type="button"
-        onClick={onSave}
+        onClick={() => void onSave()}
+        disabled={saving}
         className="min-h-[52px] rounded-2xl bg-emerald-600 text-base font-semibold text-white hover:bg-emerald-700"
       >
         루틴 저장

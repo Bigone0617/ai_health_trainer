@@ -1,108 +1,99 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { WeeklySchedule } from "../types";
+import { SCHEDULE_DAYS } from "../nextsetBackup";
 import { workoutSessionVolume } from "../workoutStats";
 import { STORAGE_SUPABASE_MIGRATED } from "../storageKeys";
 import { readLocalGuestSnapshot } from "./readLocalSnapshot";
-import { createSupabaseWorkoutStorage } from "./supabaseAdapter";
-
-const DAYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
 
 export type MigrateLocalOptions = {
-  /** true면 클라우드 주간 행을 로컬 스케줄로 덮어씀(루틴 id는 새 id로 매핑). */
-  overwriteWeeklyScheduleWithLocal: boolean;
+  /** Only fill days without a cloud assignment. */
+  fillMissingScheduleDays: boolean;
 };
 
-/**
- * 로컬 게스트 루틴·세션을 클라우드에 새 행으로 넣고 루틴 ID를 매핑합니다.
- * localStorage는 지우지 않습니다. 완료 시 `nextset:supabaseMigrated`를 설정합니다.
- */
+/** Derive stable account-scoped UUIDs without retaining browser-side mapping state. */
+export async function guestMigrationId(
+  userId: string,
+  kind: "routine" | "session" | "weight",
+  sourceId: string,
+): Promise<string> {
+  const source = new TextEncoder().encode(JSON.stringify(["nextset-guest-v2", userId, kind, sourceId]));
+  const data = new Uint8Array(await crypto.subtle.digest("SHA-256", source)).slice(0, 16);
+  data[6] = (data[6] & 0x0f) | 0x80; // UUID v8, RFC variant
+  data[8] = (data[8] & 0x3f) | 0x80;
+  const hex = Array.from(data, (b) => b.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+async function insertMissing(
+  client: SupabaseClient,
+  table: string,
+  rows: object[],
+  onConflict = "id",
+) {
+  for (let i = 0; i < rows.length; i += 100) {
+    const { error } = await client.from(table).upsert(rows.slice(i, i + 100), {
+      onConflict,
+      ignoreDuplicates: true,
+    });
+    if (error) throw error;
+  }
+}
+
+/** Resumable additive migration: retry fills missing rows without overwriting edits. */
 export async function migrateLocalIntoSupabase(
   client: SupabaseClient,
   userId: string,
-  options: MigrateLocalOptions
+  options: MigrateLocalOptions,
 ): Promise<void> {
   const local = readLocalGuestSnapshot();
-  const idMap = new Map<string, string>();
-
-  for (const r of local.routines) {
-    const newId = crypto.randomUUID();
-    idMap.set(r.id, newId);
-    const { error } = await client.from("routines").insert({
-      id: newId,
+  const routines = await Promise.all(local.routines.map(async (r) => ({
+    sourceId: r.id,
+    row: {
+      id: await guestMigrationId(userId, "routine", r.id),
       user_id: userId,
       name: r.name,
       exercises: r.exercises,
       created_at: r.createdAt,
       updated_at: r.updatedAt,
-    });
-    if (error) throw error;
-  }
+    },
+  })));
+  const idMap = new Map(routines.map(({ sourceId, row }) => [sourceId, row.id]));
+  await insertMissing(client, "routines", routines.map(({ row }) => row));
 
-  if (options.overwriteWeeklyScheduleWithLocal) {
-    const mapped: WeeklySchedule = {};
-    for (const d of DAYS) {
-      const rid = local.weeklySchedule[d];
-      if (!rid) {
-        mapped[d] = null;
-        continue;
+  await insertMissing(client, "workout_sessions", await Promise.all(local.workoutSessions.map(async (s) => ({
+    id: await guestMigrationId(userId, "session", s.id),
+    user_id: userId,
+    routine_id: idMap.get(s.routineId) ?? null,
+    routine_name: s.routineName,
+    date: s.date,
+    exercises: s.exercises,
+    total_volume: workoutSessionVolume(s),
+    completed_at: s.completedAt,
+  }))));
+
+  await insertMissing(client, "weight_logs", await Promise.all(local.weightLogs.map(async (l) => ({
+    id: await guestMigrationId(userId, "weight", l.id),
+    user_id: userId,
+    date: l.date,
+    weight: l.weight,
+    created_at: l.createdAt,
+    updated_at: l.updatedAt,
+  }))), "user_id,date");
+
+  if (options.fillMissingScheduleDays) {
+    const assigned = SCHEDULE_DAYS.flatMap((day) => {
+      const routineId = idMap.get(local.weeklySchedule[day] ?? "");
+      return routineId ? [{ day, routineId }] : [];
+    });
+    if (assigned.length) {
+      await insertMissing(client, "weekly_schedules", [{ user_id: userId }], "user_id");
+      for (const { day, routineId } of assigned) {
+        const { error } = await client
+          .from("weekly_schedules")
+          .update({ [day]: routineId, updated_at: new Date().toISOString() })
+          .eq("user_id", userId)
+          .is(day, null);
+        if (error) throw error;
       }
-      mapped[d] = idMap.get(rid) ?? null;
-    }
-    const storage = createSupabaseWorkoutStorage(client, userId);
-    await storage.saveWeeklySchedule(mapped);
-  }
-
-  for (const s of local.workoutSessions) {
-    const mappedRoutineId =
-      s.routineId && idMap.has(s.routineId) ? idMap.get(s.routineId)! : null;
-    const { error } = await client.from("workout_sessions").insert({
-      id: crypto.randomUUID(),
-      user_id: userId,
-      routine_id: mappedRoutineId,
-      routine_name: s.routineName,
-      date: s.date,
-      exercises: s.exercises,
-      total_volume: workoutSessionVolume(s),
-      completed_at: s.completedAt,
-    });
-    if (error) throw error;
-  }
-
-  for (const l of local.weightLogs) {
-    const { data: existing } = await client
-      .from("weight_logs")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("date", l.date)
-      .maybeSingle();
-
-    if (existing?.id) {
-      const { error } = await client
-        .from("weight_logs")
-        .update({
-          weight: l.weight,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", existing.id);
-      if (error) throw error;
-    } else {
-      const { error } = await client.from("weight_logs").insert({
-        id: crypto.randomUUID(),
-        user_id: userId,
-        date: l.date,
-        weight: l.weight,
-        created_at: l.createdAt,
-        updated_at: l.updatedAt,
-      });
-      if (error) throw error;
     }
   }
 

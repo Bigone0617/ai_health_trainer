@@ -10,18 +10,22 @@ import {
   restSecondsBounds,
   saveRestSeconds,
 } from "@/lib/restTimerSettings";
+import { parseNextSetBackup } from "@/lib/nextsetBackup";
 import { useNextSet } from "@/providers/nextset-provider";
 
 const PRESET_SECONDS = [60, 90, 120, 180] as const;
 
 export default function SettingsPage() {
   const {
+    ready,
     exportJson,
     importJson,
     resetAllData,
     applyDefaultRoutinesAndSchedule,
   } = useNextSet();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const operation = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
   const [restDraft, setRestDraft] = useState(String(DEFAULT_REST_SECONDS));
 
@@ -38,16 +42,31 @@ export default function SettingsPage() {
     setStatus(`쉬는 시간을 ${v}초로 저장했어요.`);
   };
 
-  const onExport = () => {
-    const blob = new Blob([exportJson()], { type: "application/json" });
+  const runDataAction = async (action: () => Promise<void>, fallback: string) => {
+    if (operation.current || !ready) return;
+    operation.current = true;
+    setBusy(true);
+    setStatus(null);
+    try {
+      await action();
+    } catch {
+      setStatus(fallback);
+    } finally {
+      operation.current = false;
+      setBusy(false);
+    }
+  };
+
+  const onExport = () => runDataAction(async () => {
+    const blob = new Blob([await exportJson()], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `nextset-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus("백업 파일을 내려받았어요.");
-  };
+  }, "백업을 내려받지 못했어요. 연결을 확인하고 다시 시도해 주세요.");
 
   const onPickFile = () => fileRef.current?.click();
 
@@ -55,13 +74,25 @@ export default function SettingsPage() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    try {
+    await runDataAction(async () => {
       const text = await file.text();
+      let preview;
+      try {
+        preview = parseNextSetBackup(text);
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "백업 파일을 확인해 주세요.");
+        return;
+      }
+      const scheduled = Object.values(preview.weeklySchedule).filter(Boolean).length;
+      const confirmed = confirm(
+        `현재 사용 중인 저장소의 루틴·스케줄·운동 기록·체중을 모두 이 백업으로 교체할까요?\n` +
+        `백업 내용: 루틴 ${preview.routines.length}개, 배정 ${scheduled}일, 운동 기록 ${preview.workoutSessions.length}건, 체중 ${preview.weightLogs.length}건.\n` +
+        "기존 데이터가 필요하면 먼저 JSON으로 내려받아 주세요."
+      );
+      if (!confirmed) return;
       await importJson(text);
       setStatus("가져오기가 끝났어요. 화면에 반영됐어요.");
-    } catch {
-      setStatus("가져오기에 실패했어요. JSON 파일을 확인해 주세요.");
-    }
+    }, "가져오기에 실패했어요. 연결을 확인하고 다시 시도해 주세요.");
   };
 
   return (
@@ -147,14 +178,17 @@ export default function SettingsPage() {
         <button
           type="button"
           className="mt-4 min-h-[48px] w-full rounded-xl border border-amber-300 bg-amber-50 text-sm font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-950/70"
+          disabled={busy || !ready}
           onClick={() => {
             if (
               confirm(
                 "저장된 루틴과 주간 스케줄을 앱에 들어 있는 기본 6개 루틴(월~토)으로 바꿀까요? 지금 만든 루틴은 사라져요. (운동 기록·체중은 유지)"
               )
             ) {
-              applyDefaultRoutinesAndSchedule();
-              setStatus("기본 루틴과 스케줄을 적용했어요. 루틴 탭에서 확인해 주세요.");
+              void runDataAction(async () => {
+                await applyDefaultRoutinesAndSchedule();
+                setStatus("기본 루틴과 스케줄을 적용했어요. 루틴 탭에서 확인해 주세요.");
+              }, "기본 루틴과 스케줄을 적용하지 못했어요. 다시 시도해 주세요.");
             }
           }}
         >
@@ -173,6 +207,7 @@ export default function SettingsPage() {
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <button
             type="button"
+            disabled={busy || !ready}
             onClick={onExport}
             className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700"
           >
@@ -180,6 +215,7 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
+            disabled={busy || !ready}
             onClick={onPickFile}
             className="min-h-[48px] flex-1 rounded-xl border border-zinc-200 text-sm font-semibold text-zinc-900 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-50 dark:hover:bg-zinc-800"
           >
@@ -200,20 +236,23 @@ export default function SettingsPage() {
           전체 초기화
         </h2>
         <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          이 브라우저에 저장된 NextSet 데이터를 모두 지워요. 필요하면 먼저
+          현재 사용 중인 저장소의 NextSet 데이터를 모두 지워요. 로그인 중이면 계정의 클라우드 데이터가 대상이에요. 필요하면 먼저
           보내기로 백업하세요.
         </p>
         <button
           type="button"
           className="mt-4 min-h-[48px] w-full rounded-xl border border-red-300 bg-red-50 text-sm font-semibold text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-950/70"
+          disabled={busy || !ready}
           onClick={() => {
             if (
               confirm(
-                "이 브라우저의 NextSet 데이터를 모두 지울까요? 되돌릴 수 없어요."
+                "현재 사용 중인 저장소의 NextSet 데이터를 모두 지울까요? 되돌릴 수 없어요."
               )
             ) {
-              resetAllData();
-              setStatus("모든 데이터를 지웠어요.");
+              void runDataAction(async () => {
+                await resetAllData();
+                setStatus("모든 데이터를 지웠어요.");
+              }, "데이터를 삭제하지 못했어요. 다시 시도해 주세요.");
             }
           }}
         >
@@ -221,8 +260,9 @@ export default function SettingsPage() {
         </button>
       </Card>
 
+      {busy && <p role="status" className="text-center text-sm text-zinc-500">처리 중이에요…</p>}
       {status && (
-        <p className="text-center text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" className="text-center text-sm text-zinc-600 dark:text-zinc-400">
           {status}
         </p>
       )}

@@ -1,82 +1,26 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { computeProgressiveOverload } from "@/lib/progressiveOverload";
+import { createLocalWorkoutStorage, createSupabaseWorkoutStorage, type WorkoutStoragePort } from "@/lib/storage";
+import type { WorkoutCore } from "@/lib/storage/types";
+import { hasLocalWorkoutBundle, updateLocalWorkoutBundle } from "@/lib/storage/localPersistence";
+import { formatLocalDate } from "@/lib/dateUtils";
+import { parseNextSetBackup } from "@/lib/nextsetBackup";
 import {
-  createLocalWorkoutStorage,
-  createSupabaseWorkoutStorage,
-  type WorkoutStoragePort,
-} from "@/lib/storage";
-import { STORAGE_ROUTINES } from "@/lib/storageKeys";
-import {
-  buildDefaultScheduleIfApplicable,
-  clearBundledDefaultDismissed,
-  dismissBundledDefaultRoutineName,
-  mergeBundledDefaultRoutines,
+  buildDefaultScheduleIfApplicable, clearBundledDefaultDismissed,
+  dismissBundledDefaultRoutineName, mergeBundledDefaultRoutines,
 } from "@/lib/defaultRoutinesMerge";
-import {
-  createSampleRoutines,
-  createSampleSchedule,
-  createSampleWeightLog,
-} from "@/lib/sampleData";
+import { createSampleRoutines, createSampleSchedule, createSampleWeightLog } from "@/lib/sampleData";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { isSupabasePublicConfigured } from "@/lib/supabase/publicEnv";
 import { useAuth } from "@/providers/auth-provider";
-import type {
-  Routine,
-  RoutineExercise,
-  ScheduleDayKey,
-  WeeklySchedule,
-  WeightLog,
-  WorkoutExerciseLog,
-  WorkoutSession,
-  WorkoutSetLog,
-  NextSetExport,
-} from "@/lib/types";
+import type { Routine, ScheduleDayKey, WorkoutExerciseLog,
+  WorkoutSession, WorkoutSetLog, NextSetExport } from "@/lib/types";
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-function newId(): string {
-  return crypto.randomUUID();
-}
-
-function sortExercises(exercises: RoutineExercise[]): RoutineExercise[] {
-  return [...exercises].sort((a, b) => a.order - b.order);
-}
-
-function getSupabaseBrowserOrNull() {
-  if (!isSupabasePublicConfigured()) return null;
-  return createSupabaseBrowserClient();
-}
-
-/** 게스트만: 루틴 키가 없을 때 시드 */
-function seedIfFirstVisitGuest(): void {
-  if (typeof window === "undefined") return;
-  if (localStorage.getItem(STORAGE_ROUTINES) !== null) return;
-
-  const sampleRoutines = createSampleRoutines();
-  const local = createLocalWorkoutStorage();
-  void local.saveRoutines(sampleRoutines);
-  void local.saveWeeklySchedule(createSampleSchedule(sampleRoutines));
-  void local.saveWeightLogs([createSampleWeightLog()]);
-}
-
-export type WorkoutCompletionExerciseInput = {
-  routineExerciseId: string;
-  name: string;
-  targetReps: number;
-  targetWeight: number;
-  incrementWeight: number;
+export type WorkoutCompletionExerciseInput = Pick<WorkoutExerciseLog,
+  "routineExerciseId" | "name" | "targetSets" | "targetReps" | "targetWeight" | "incrementWeight"> & {
   sets: WorkoutSetLog[];
 };
 
@@ -88,456 +32,292 @@ export type WorkoutCompletionSummaryItem = {
   reason: string;
 };
 
-type NextSetContextValue = {
+type WorkoutCompletionInput = {
+  completionId: string;
+  routineId: string;
+  date: string;
+  exercises: WorkoutCompletionExerciseInput[];
+};
+
+type NextSetContextValue = WorkoutCore & {
   ready: boolean;
-  routines: Routine[];
-  weeklySchedule: WeeklySchedule;
+  historyReady: boolean;
   workoutSessions: WorkoutSession[];
-  weightLogs: WeightLog[];
-  upsertRoutine: (routine: Routine) => void;
-  deleteRoutine: (id: string) => void;
-  duplicateRoutine: (id: string) => void;
-  setScheduleDay: (day: ScheduleDayKey, routineId: string | null) => void;
-  saveSchedule: (schedule: WeeklySchedule) => void;
-  upsertWeightForDate: (date: string, weight: number) => void;
-  deleteWeightLog: (id: string) => void;
-  completeWorkout: (args: {
-    routineId: string;
-    date: string;
-    exercises: WorkoutCompletionExerciseInput[];
-  }) => Promise<{
-    session: WorkoutSession;
-    summary: WorkoutCompletionSummaryItem[];
+  upsertRoutine: (routine: Routine) => Promise<boolean>;
+  deleteRoutine: (id: string) => Promise<boolean>;
+  duplicateRoutine: (id: string) => Promise<boolean>;
+  setScheduleDay: (day: ScheduleDayKey, routineId: string | null) => Promise<boolean>;
+  upsertWeightForDate: (date: string, weight: number) => Promise<boolean>;
+  deleteWeightLog: (id: string) => Promise<boolean>;
+  completeWorkout: (args: WorkoutCompletionInput) => Promise<{
+    session: WorkoutSession; summary: WorkoutCompletionSummaryItem[];
   }>;
-  resetAllData: () => void;
-  applyDefaultRoutinesAndSchedule: () => void;
-  exportJson: () => string;
+  resetAllData: () => Promise<void>;
+  applyDefaultRoutinesAndSchedule: () => Promise<void>;
+  exportJson: () => Promise<string>;
   importJson: (json: string) => Promise<void>;
-  /** 현재 저장소 백엔드에서 다시 불러오기(클라우드 마이그레이션 후 등). */
   reloadFromStorage: () => Promise<void>;
 };
 
+const emptyCore: WorkoutCore = { routines: [], weeklySchedule: {}, weightLogs: [], hasCloudHistory: false };
 const NextSetContext = createContext<NextSetContextValue | null>(null);
+const newId = () => crypto.randomUUID();
+const nowIso = () => new Date().toISOString();
 
-async function loadAndApplyDefaults(
-  storage: WorkoutStoragePort
-): Promise<{
-  routines: Routine[];
-  weeklySchedule: WeeklySchedule;
-  workoutSessions: WorkoutSession[];
-  weightLogs: WeightLog[];
-}> {
-  const bundle = await storage.loadAll();
-  let { routines, weeklySchedule } = bundle;
-  const { workoutSessions, weightLogs } = bundle;
+async function seedGuest() {
+  if (hasLocalWorkoutBundle()) return;
+  await updateLocalWorkoutBundle((data) => {
+    if (hasLocalWorkoutBundle()) return { next: data, result: undefined };
+    const routines = createSampleRoutines();
+    return { next: { routines, weeklySchedule: createSampleSchedule(routines),
+      workoutSessions: [], weightLogs: [createSampleWeightLog()] }, result: undefined };
+  });
+}
 
-  const merged = mergeBundledDefaultRoutines(routines);
+async function stableDefaultId(owner: string, name: string) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`nextset:default:${owner}:${name}`));
+  const h = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+async function loadCore(storage: WorkoutStoragePort, owner: string | null) {
+  if (!owner) await seedGuest();
+  let data = await storage.loadCore();
+  const merged = mergeBundledDefaultRoutines(data.routines);
   if (merged.changed) {
-    await storage.saveRoutines(merged.next);
-    routines = merged.next;
+    const added = merged.next.slice(data.routines.length);
+    await storage.seedRoutines(owner ? await Promise.all(added.map(async (r) =>
+      ({ ...r, id: await stableDefaultId(owner, r.name) })
+    )) : added);
+    data = await storage.loadCore();
   }
-  const filled = buildDefaultScheduleIfApplicable(routines, weeklySchedule);
-  if (filled) {
-    await storage.saveWeeklySchedule(filled);
-    weeklySchedule = filled;
+  if (Object.keys(data.weeklySchedule).length === 0) {
+    const schedule = buildDefaultScheduleIfApplicable(data.routines, data.weeklySchedule);
+    if (schedule) {
+      await storage.seedSchedule(schedule);
+      data = await storage.loadCore();
+    }
   }
+  return data;
+}
 
-  return { routines, weeklySchedule, workoutSessions, weightLogs };
+function recentDate() {
+  const day = new Date();
+  day.setDate(day.getDate() - 10);
+  return formatLocalDate(day);
+}
+
+function mergeSessions(previous: WorkoutSession[], added: WorkoutSession[]) {
+  const byId = new Map(previous.map((session) => [session.id, session]));
+  for (const session of added) byId.set(session.id, session);
+  return Array.from(byId.values()).sort((a, b) =>
+    b.completedAt.localeCompare(a.completedAt) || b.id.localeCompare(a.id));
 }
 
 export function NextSetProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { user, loading: authLoading } = useAuth();
-  const [ready, setReady] = useState(false);
-  const [routines, setRoutines] = useState<Routine[]>([]);
-  const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>({});
-  const [workoutSessions, setWorkoutSessions] = useState<WorkoutSession[]>([]);
-  const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
-
-  const storage: WorkoutStoragePort | null = useMemo(() => {
+  const owner = user?.id ?? null;
+  const storage = useMemo(() => {
     if (authLoading) return null;
-    if (user) {
-      const client = getSupabaseBrowserOrNull();
-      if (!client) return null;
-      return createSupabaseWorkoutStorage(client, user.id);
-    }
-    return createLocalWorkoutStorage();
-  }, [authLoading, user]);
+    if (!owner) return createLocalWorkoutStorage();
+    return isSupabasePublicConfigured() ? createSupabaseWorkoutStorage(createSupabaseBrowserClient(), owner) : null;
+  }, [authLoading, owner]);
 
-  const reloadFromStorage = useCallback(async () => {
+  const [core, setCore] = useState<{ storage: WorkoutStoragePort; data: WorkoutCore } | null>(null);
+  const [history, setHistory] = useState<{ storage: WorkoutStoragePort; sessions: WorkoutSession[]; full: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; retry: () => void } | null>(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const historyGeneration = useRef(0);
+  const generation = useRef(0);
+  const activeStorage = useRef<WorkoutStoragePort | null>(null);
+
+  const reloadFromStorage = useCallback(async function reload() {
     if (!storage) return;
-    setReady(false);
+    const ticket = ++generation.current;
+    setFailure(null);
     try {
-      if (!user) {
-        seedIfFirstVisitGuest();
+      const data = await loadCore(storage, owner);
+      if (generation.current !== ticket || activeStorage.current !== storage) return;
+      setCore({ storage, data });
+      setHistory(null);
+      setHistoryRetry((count) => count + 1);
+    } catch (error) {
+      if (generation.current === ticket && activeStorage.current === storage) {
+        setFailure({ message: "데이터를 불러오지 못했어요. 기존 기록은 지우지 않았어요.",
+          retry: () => { void reload().catch(() => {}); } });
       }
-      const data = await loadAndApplyDefaults(storage);
-      setRoutines(data.routines);
-      setWeeklySchedule(data.weeklySchedule);
-      setWorkoutSessions(data.workoutSessions);
-      setWeightLogs(data.weightLogs);
-    } finally {
-      setReady(true);
+      throw error;
     }
-  }, [storage, user]);
+  }, [storage, owner]);
 
   useEffect(() => {
-    if (authLoading || !storage) return;
     let cancelled = false;
-    queueMicrotask(() => setReady(false));
-    void (async () => {
-      try {
-        if (!user) {
-          seedIfFirstVisitGuest();
-        }
-        const data = await loadAndApplyDefaults(storage);
-        if (cancelled) return;
-        setRoutines(data.routines);
-        setWeeklySchedule(data.weeklySchedule);
-        setWorkoutSessions(data.workoutSessions);
-        setWeightLogs(data.weightLogs);
-      } catch (e) {
-        console.error(e);
-        if (!cancelled) {
-          setRoutines([]);
-          setWeeklySchedule({});
-          setWorkoutSessions([]);
-          setWeightLogs([]);
-        }
-      } finally {
-        if (!cancelled) setReady(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, storage, user]);
+    activeStorage.current = storage;
+    queueMicrotask(() => {
+      if (!cancelled) void reloadFromStorage().catch(() => {});
+    });
+    return () => { cancelled = true; activeStorage.current = null; };
+  }, [storage, reloadFromStorage]);
 
-  const persistRoutines = useCallback(
-    async (next: Routine[]) => {
-      if (!storage) return;
-      setRoutines(next);
-      await storage.saveRoutines(next);
-    },
-    [storage]
-  );
+  const ready = storage !== null && core?.storage === storage;
+  const onHistory = pathname === "/history" || pathname.startsWith("/history/");
+  const needsRecent = pathname === "/workout/today";
+  useEffect(() => {
+    if (!storage || !ready || (!onHistory && !needsRecent)) return;
+    let cancelled = false;
+    const currentStart = recentDate();
+    const ticket = historyGeneration.current;
+    void storage.loadWorkoutSessions(onHistory ? undefined : currentStart).then((sessions) => {
+      if (cancelled || historyGeneration.current !== ticket) return;
+      setHistory((previous) => {
+        if (previous?.storage !== storage) return { storage, sessions, full: onHistory };
+        const fetched = new Set(sessions.map((session) => session.id));
+        const preserve = previous.sessions.filter((s) => !fetched.has(s.id) &&
+          (!onHistory || s.completedAt > (sessions[0]?.completedAt ?? "")));
+        return { storage, sessions: mergeSessions(preserve, sessions), full: previous.full || onHistory };
+      });
+    }).catch(() => {
+      if (!cancelled) setFailure({ message: "운동 기록 일부를 불러오지 못했어요.",
+        retry: () => { setFailure(null); setHistoryRetry((count) => count + 1); } });
+    });
+    return () => { cancelled = true; };
+  }, [storage, ready, onHistory, historyRetry, needsRecent]);
 
-  const persistSchedule = useCallback(
-    async (next: WeeklySchedule) => {
-      if (!storage) return;
-      setWeeklySchedule(next);
-      await storage.saveWeeklySchedule(next);
-    },
-    [storage]
-  );
+  const data = ready ? core.data : emptyCore;
+  const workoutSessions = history?.storage === storage && history ? history.sessions : [];
+  const historyReady = ready && history?.storage === storage && history?.full === true;
 
-  const persistSessions = useCallback(
-    async (next: WorkoutSession[]) => {
-      if (!storage) return;
-      setWorkoutSessions(next);
-      await storage.saveWorkoutSessions(next);
-    },
-    [storage]
-  );
-
-  const persistWeightLogs = useCallback(
-    async (next: WeightLog[]) => {
-      if (!storage) return;
-      setWeightLogs(next);
-      await storage.saveWeightLogs(next);
-    },
-    [storage]
-  );
-
-  const upsertRoutine = useCallback(
-    (routine: Routine) => {
-      void (async () => {
-        const next = [...routines.filter((r) => r.id !== routine.id), routine];
-        await persistRoutines(next);
-      })().catch(console.error);
-    },
-    [persistRoutines, routines]
-  );
-
-  const deleteRoutine = useCallback(
-    (id: string) => {
-      void (async () => {
-        const removed = routines.find((r) => r.id === id);
-        if (removed) dismissBundledDefaultRoutineName(removed.name);
-        await persistRoutines(routines.filter((r) => r.id !== id));
-        const sched = { ...weeklySchedule };
-        (Object.keys(sched) as ScheduleDayKey[]).forEach((k) => {
-          if (sched[k] === id) sched[k] = null;
-        });
-        await persistSchedule(sched);
-      })().catch(console.error);
-    },
-    [persistRoutines, persistSchedule, routines, weeklySchedule]
-  );
-
-  const duplicateRoutine = useCallback(
-    (id: string) => {
-      void (async () => {
-        const source = routines.find((r) => r.id === id);
-        if (!source) return;
-        const t = nowIso();
-        const copy: Routine = {
-          id: newId(),
-          name: `${source.name} (복사)`,
-          createdAt: t,
-          updatedAt: t,
-          exercises: sortExercises(source.exercises).map((ex, i) => ({
-            ...ex,
-            id: newId(),
-            order: i,
-          })),
-        };
-        await persistRoutines([...routines, copy]);
-      })().catch(console.error);
-    },
-    [persistRoutines, routines]
-  );
-
-  const setScheduleDay = useCallback(
-    (day: ScheduleDayKey, routineId: string | null) => {
-      void persistSchedule({ ...weeklySchedule, [day]: routineId }).catch(
-        console.error
-      );
-    },
-    [persistSchedule, weeklySchedule]
-  );
-
-  const saveSchedule = useCallback(
-    (schedule: WeeklySchedule) => {
-      void persistSchedule(schedule).catch(console.error);
-    },
-    [persistSchedule]
-  );
-
-  const upsertWeightForDate = useCallback(
-    (date: string, weight: number) => {
-      void (async () => {
-        const t = nowIso();
-        const existing = weightLogs.find((l) => l.date === date);
-        if (existing) {
-          const next = weightLogs.map((l) =>
-            l.id === existing.id ? { ...l, weight, updatedAt: t } : l
-          );
-          await persistWeightLogs(next);
-          return;
-        }
-        const log: WeightLog = {
-          id: newId(),
-          date,
-          weight,
-          createdAt: t,
-          updatedAt: t,
-        };
-        await persistWeightLogs([...weightLogs, log]);
-      })().catch(console.error);
-    },
-    [persistWeightLogs, weightLogs]
-  );
-
-  const deleteWeightLog = useCallback(
-    (id: string) => {
-      void persistWeightLogs(weightLogs.filter((l) => l.id !== id)).catch(
-        console.error
-      );
-    },
-    [persistWeightLogs, weightLogs]
-  );
-
-  const completeWorkout = useCallback(
-    (args: {
-      routineId: string;
-      date: string;
-      exercises: WorkoutCompletionExerciseInput[];
-    }): Promise<{
-      session: WorkoutSession;
-      summary: WorkoutCompletionSummaryItem[];
-    }> =>
-      (async () => {
-        const routine = routines.find((r) => r.id === args.routineId);
-        if (!routine) {
-          throw new Error("루틴을 찾을 수 없습니다.");
-        }
-
-        const summary: WorkoutCompletionSummaryItem[] = [];
-        const exerciseLogs: WorkoutExerciseLog[] = [];
-
-        for (const ex of args.exercises) {
-          const overloadInput = {
-            targetReps: ex.targetReps,
-            targetWeight: ex.targetWeight,
-            incrementWeight: ex.incrementWeight,
-            sets: ex.sets,
-          };
-          const { successful, nextTargetWeight, reason } =
-            computeProgressiveOverload(overloadInput);
-
-          exerciseLogs.push({
-            routineExerciseId: ex.routineExerciseId,
-            name: ex.name,
-            targetSets: ex.sets.length,
-            targetReps: ex.targetReps,
-            targetWeight: ex.targetWeight,
-            incrementWeight: ex.incrementWeight,
-            successful,
-            nextTargetWeight,
-            sets: ex.sets,
-          });
-
-          summary.push({
-            name: ex.name,
-            previousTarget: ex.targetWeight,
-            nextTarget: nextTargetWeight,
-            increased: successful,
-            reason,
-          });
-        }
-
-        const session: WorkoutSession = {
-          id: newId(),
-          routineId: routine.id,
-          routineName: routine.name,
-          date: args.date,
-          exercises: exerciseLogs,
-          completedAt: nowIso(),
-        };
-
-        const updatedRoutine: Routine = {
-          ...routine,
-          updatedAt: nowIso(),
-          exercises: sortExercises(routine.exercises).map((ex) => {
-            const log = exerciseLogs.find(
-              (l) => l.routineExerciseId === ex.id
-            );
-            if (!log) return ex;
-            return { ...ex, targetWeight: log.nextTargetWeight };
-          }),
-        };
-
-        const nextRoutines = routines.map((r) =>
-          r.id === updatedRoutine.id ? updatedRoutine : r
-        );
-        await persistRoutines(nextRoutines);
-        await persistSessions([session, ...workoutSessions]);
-
-        return { session, summary };
-      })(),
-    [persistRoutines, persistSessions, routines, workoutSessions]
-  );
-
-  const resetAllData = useCallback(() => {
-    void (async () => {
-      if (!storage) return;
-      await storage.resetAll();
-      setRoutines([]);
-      setWeeklySchedule({});
-      setWorkoutSessions([]);
-      setWeightLogs([]);
-    })().catch(console.error);
+  const update = useCallback((change: (data: WorkoutCore) => WorkoutCore) => {
+    setCore((previous) => previous && previous.storage === storage ? { storage, data: change(previous.data) } : previous);
   }, [storage]);
 
-  const applyDefaultRoutinesAndSchedule = useCallback(() => {
-    void (async () => {
-      clearBundledDefaultDismissed();
-      const sampleRoutines = createSampleRoutines();
-      const schedule = createSampleSchedule(sampleRoutines);
-      await persistRoutines(sampleRoutines);
-      await persistSchedule(schedule);
-    })().catch(console.error);
-  }, [persistRoutines, persistSchedule]);
+  const safeWrite = useCallback(async function write(job: () => Promise<void>): Promise<boolean> {
+    if (!storage || activeStorage.current !== storage) return false;
+    setFailure(null);
+    try {
+      await job();
+      return true;
+    } catch {
+      if (activeStorage.current === storage) setFailure({
+        message: "저장에 실패했어요. 변경 사항을 다시 저장해 주세요.",
+        retry: () => { void write(job); },
+      });
+      return false;
+    }
+  }, [storage]);
 
-  const exportJson = useCallback(() => {
-    const payload: NextSetExport = {
-      version: 1,
-      exportedAt: nowIso(),
-      routines,
-      weeklySchedule,
-      workoutSessions,
-      weightLogs,
-    };
+  const upsertRoutine = useCallback((routine: Routine) => safeWrite(async () => {
+    await storage!.upsertRoutines([routine]);
+    update((prev) => ({ ...prev, routines: [...prev.routines.filter((r) => r.id !== routine.id), routine] }));
+  }), [storage, update, safeWrite]);
+
+  const deleteRoutine = useCallback((id: string) => safeWrite(async () => {
+    await storage!.deleteRoutine(id);
+    const removed = data.routines.find((r) => r.id === id);
+    if (removed) dismissBundledDefaultRoutineName(removed.name);
+    update((prev) => ({ ...prev, routines: prev.routines.filter((r) => r.id !== id),
+      weeklySchedule: Object.fromEntries(Object.entries(prev.weeklySchedule).map(([day, r]) => [day, r === id ? null : r])) }));
+  }), [storage, update, safeWrite, data.routines]);
+
+  const duplicateRoutine = useCallback(async (id: string) => {
+    const source = data.routines.find((routine) => routine.id === id);
+    if (!source) return false;
+    const time = nowIso();
+    return upsertRoutine({ ...source, id: newId(), name: `${source.name} (복사)`, createdAt: time,
+      updatedAt: time, exercises: source.exercises.map((exercise) => ({ ...exercise, id: newId() })) });
+  }, [data.routines, upsertRoutine]);
+
+  const setScheduleDay = useCallback((day: ScheduleDayKey, routineId: string | null) => safeWrite(async () => {
+    await storage!.patchSchedule({ [day]: routineId });
+    update((prev) => ({ ...prev, weeklySchedule: { ...prev.weeklySchedule, [day]: routineId } }));
+  }), [storage, update, safeWrite]);
+
+  const upsertWeightForDate = useCallback((date: string, weight: number) => safeWrite(async () => {
+    const t = nowIso();
+    const saved = await storage!.upsertWeightLog({ id: newId(), date, weight, createdAt: t, updatedAt: t });
+    update((prev) => ({ ...prev, weightLogs: [...prev.weightLogs.filter((l) => l.date !== date), saved] }));
+  }), [storage, update, safeWrite]);
+
+  const deleteWeightLog = useCallback((id: string) => safeWrite(async () => {
+    await storage!.deleteWeightLog(id);
+    update((prev) => ({ ...prev, weightLogs: prev.weightLogs.filter((l) => l.id !== id) }));
+  }), [storage, update, safeWrite]);
+
+  const completeWorkout = useCallback(async ({ completionId, date, routineId, exercises }: WorkoutCompletionInput) => {
+    if (!storage || activeStorage.current !== storage) throw new Error("저장소를 사용할 수 없어요.");
+    if (!exercises.length || exercises.some((e) => e.sets.length === 0)) throw new Error("완료한 세트가 없어요.");
+    const routine = data.routines.find((r) => r.id === routineId);
+    if (!routine) throw new Error("루틴을 찾을 수 없어요.");
+    const result = await storage.commitWorkout({ id: completionId, routineId, routineName: routine.name, date,
+      completedAt: nowIso(), exercises: exercises.map((e) => {
+        const { successful, nextTargetWeight } = computeProgressiveOverload(e);
+        return { ...e, successful, nextTargetWeight };
+      }) });
+    if (activeStorage.current !== storage) throw new Error("계정이 바뀌었어요.");
+    update((prev) => ({ ...prev, hasCloudHistory: true,
+      routines: prev.routines.map((r) => r.id === result.routine?.id ? result.routine : r) }));
+    setHistory((prev) => ({ storage, full: prev?.storage === storage && prev.full,
+      sessions: mergeSessions(prev?.storage === storage ? prev.sessions : [], [result.session]) }));
+    return { session: result.session, summary: result.session.exercises.map((e) => ({
+      name: e.name, previousTarget: e.targetWeight, nextTarget: e.nextTargetWeight, increased: e.successful,
+      reason: !e.successful && (e.nextTargetWeight !== e.targetWeight || computeProgressiveOverload(e).successful)
+        ? "최신 루틴의 목표 무게를 유지했어요." : computeProgressiveOverload(e).reason,
+    })) };
+  }, [storage, data.routines, update]);
+
+  const resetAllData = useCallback(async () => {
+    if (!storage) throw new Error("저장소를 사용할 수 없어요.");
+    await storage.resetAll();
+    historyGeneration.current++;
+    update(() => emptyCore);
+    setHistory({ storage, sessions: [], full: true });
+  }, [storage, update]);
+
+  const applyDefaultRoutinesAndSchedule = useCallback(async () => {
+    if (!storage) throw new Error("저장소를 사용할 수 없어요.");
+    const routines = createSampleRoutines();
+    const weeklySchedule = createSampleSchedule(routines);
+    await storage.replaceRoutinesAndSchedule(routines, weeklySchedule);
+    clearBundledDefaultDismissed();
+    update((prev) => ({ ...prev, routines, weeklySchedule }));
+  }, [storage, update]);
+
+  const exportJson = useCallback(async () => {
+    if (!storage || !ready) throw new Error("데이터를 아직 불러오지 못했어요.");
+    const [{ routines, weeklySchedule, weightLogs }, workoutSessions] = await Promise.all([
+      storage.loadCore(), storage.loadWorkoutSessions(),
+    ]);
+    const payload: NextSetExport = { version: 1, exportedAt: nowIso(), routines, weeklySchedule, workoutSessions, weightLogs };
     return JSON.stringify(payload, null, 2);
-  }, [routines, weeklySchedule, workoutSessions, weightLogs]);
+  }, [storage, ready]);
 
-  const importJson = useCallback(
-    async (json: string) => {
-      if (!storage) return;
-      const data = JSON.parse(json) as NextSetExport;
-      if (!data || data.version !== 1) {
-        throw new Error("백업 파일 형식이 올바르지 않습니다.");
-      }
-      const r = data.routines ?? [];
-      const w = data.weeklySchedule ?? {};
-      const s = data.workoutSessions ?? [];
-      const wl = data.weightLogs ?? [];
-      await storage.saveRoutines(r);
-      await storage.saveWeeklySchedule(w);
-      await storage.saveWorkoutSessions(s);
-      await storage.saveWeightLogs(wl);
-      setRoutines(r);
-      setWeeklySchedule(w);
-      setWorkoutSessions(s);
-      setWeightLogs(wl);
-    },
-    [storage]
-  );
-
-  const value = useMemo<NextSetContextValue>(
-    () => ({
-      ready: ready && !authLoading && storage !== null,
-      routines,
-      weeklySchedule,
-      workoutSessions,
-      weightLogs,
-      upsertRoutine,
-      deleteRoutine,
-      duplicateRoutine,
-      setScheduleDay,
-      saveSchedule,
-      upsertWeightForDate,
-      deleteWeightLog,
-      completeWorkout,
-      resetAllData,
-      applyDefaultRoutinesAndSchedule,
-      exportJson,
-      importJson,
-      reloadFromStorage,
-    }),
-    [
-      ready,
-      authLoading,
-      storage,
-      routines,
-      weeklySchedule,
-      workoutSessions,
-      weightLogs,
-      upsertRoutine,
-      deleteRoutine,
-      duplicateRoutine,
-      setScheduleDay,
-      saveSchedule,
-      upsertWeightForDate,
-      deleteWeightLog,
-      completeWorkout,
-      resetAllData,
-      applyDefaultRoutinesAndSchedule,
-      exportJson,
-      importJson,
-      reloadFromStorage,
-    ]
-  );
+  const importJson = useCallback(async (json: string) => {
+    if (!storage || !ready) throw new Error("데이터를 아직 불러오지 못했어요.");
+    const { routines, weeklySchedule, workoutSessions, weightLogs } = parseNextSetBackup(json);
+    await storage.replaceAll({ routines, weeklySchedule, workoutSessions, weightLogs });
+    historyGeneration.current++;
+    update(() => ({ routines, weeklySchedule, weightLogs, hasCloudHistory: workoutSessions.length > 0 }));
+    setHistory({ storage, sessions: workoutSessions, full: true });
+  }, [storage, ready, update]);
 
   return (
-    <NextSetContext.Provider value={value}>{children}</NextSetContext.Provider>
+    <NextSetContext.Provider value={{ ...data, ready, historyReady, workoutSessions,
+      upsertRoutine, deleteRoutine, duplicateRoutine, setScheduleDay, upsertWeightForDate, deleteWeightLog,
+      completeWorkout, resetAllData, applyDefaultRoutinesAndSchedule, exportJson, importJson, reloadFromStorage }}>
+      {failure && (
+        <div role="alert" className="mx-auto flex max-w-lg items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <span>{failure.message}</span>
+          <button type="button" className="shrink-0 font-semibold underline" onClick={failure.retry}>다시 시도</button>
+        </div>
+      )}
+      {children}
+    </NextSetContext.Provider>
   );
 }
 
 export function useNextSet(): NextSetContextValue {
   const ctx = useContext(NextSetContext);
-  if (!ctx) {
-    throw new Error("useNextSet은 NextSetProvider 안에서만 사용할 수 있습니다.");
-  }
+  if (!ctx) throw new Error("NextSetProvider가 필요합니다.");
   return ctx;
 }

@@ -10,7 +10,10 @@ export type WorkoutDraftPayload = {
   v: typeof VERSION;
   inputs: Record<string, WorkoutDraftSetInput[]>;
   setChecks: Record<string, boolean[]>;
+  completionId?: string;
 };
+
+type WorkoutDraft = Omit<WorkoutDraftPayload, "v">;
 
 function sortExercises(exercises: RoutineExercise[]): RoutineExercise[] {
   return [...exercises].sort((a, b) => a.order - b.order);
@@ -25,7 +28,7 @@ export function loadWorkoutDraft(
   routineId: string,
   date: string,
   routine: Routine
-): Pick<WorkoutDraftPayload, "inputs" | "setChecks"> | null {
+): WorkoutDraft | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = sessionStorage.getItem(workoutDraftKey(routineId, date));
@@ -36,7 +39,8 @@ export function loadWorkoutDraft(
       const row = data.inputs[ex.id];
       const chk = data.setChecks[ex.id];
       if (!Array.isArray(row) || row.length !== ex.sets) return null;
-      if (!Array.isArray(chk) || chk.length !== ex.sets) return null;
+      if (!Array.isArray(chk) || chk.length !== ex.sets ||
+          !chk.every((value) => typeof value === "boolean")) return null;
       for (const cell of row) {
         if (
           typeof cell?.actualWeight !== "string" ||
@@ -46,7 +50,13 @@ export function loadWorkoutDraft(
         }
       }
     }
-    return { inputs: data.inputs, setChecks: data.setChecks };
+    return {
+      inputs: data.inputs,
+      setChecks: data.setChecks,
+      completionId: typeof data.completionId === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.completionId)
+        ? data.completionId : undefined,
+    };
   } catch {
     return null;
   }
@@ -55,7 +65,7 @@ export function loadWorkoutDraft(
 export function saveWorkoutDraft(
   routineId: string,
   date: string,
-  payload: Pick<WorkoutDraftPayload, "inputs" | "setChecks">
+  payload: WorkoutDraft
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -63,6 +73,7 @@ export function saveWorkoutDraft(
       v: VERSION,
       inputs: payload.inputs,
       setChecks: payload.setChecks,
+      completionId: payload.completionId,
     };
     sessionStorage.setItem(workoutDraftKey(routineId, date), JSON.stringify(body));
   } catch {

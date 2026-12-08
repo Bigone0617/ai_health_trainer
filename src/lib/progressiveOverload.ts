@@ -1,37 +1,48 @@
-import type { WorkoutExerciseLog, WorkoutSetLog } from "./types";
+import type { Routine, WorkoutExerciseLog, WorkoutSession } from "./types";
 
-/** 한 종목에 대해 과부하 판정에 필요한 필드. */
-export type ProgressiveOverloadInput = Pick<
+type ProgressiveOverloadInput = Pick<
   WorkoutExerciseLog,
-  "targetReps" | "targetWeight" | "incrementWeight" | "sets"
+  "targetSets" | "targetReps" | "targetWeight" | "incrementWeight" | "sets"
 >;
 
-/**
- * 모든 세트가 목표를 충족했는지, 다음 목표 무게, 안내 문구를 반환합니다.
- * 규칙이나 문구를 바꾸려면 이 함수만 수정하면 됩니다.
- */
 export function computeProgressiveOverload(
   exercise: ProgressiveOverloadInput
 ): { successful: boolean; nextTargetWeight: number; reason: string } {
-  const { targetReps, targetWeight, incrementWeight, sets } = exercise;
-
-  const allSetsHit = sets.every(
-    (s: WorkoutSetLog) =>
-      s.actualReps >= targetReps && s.actualWeight >= targetWeight
-  );
-
-  if (allSetsHit) {
-    return {
-      successful: true,
-      nextTargetWeight: targetWeight + incrementWeight,
-      reason: "모든 세트가 목표 횟수를 달성해 목표 무게가 올랐습니다.",
-    };
-  }
-
+  const { targetSets, targetReps, targetWeight, incrementWeight, sets } = exercise;
+  const complete = targetSets > 0 &&
+    sets.length === targetSets &&
+    new Set(sets.map((set) => set.setNumber)).size === targetSets;
+  const successful = complete && incrementWeight > 0 &&
+    sets.every((set) => set.actualReps >= targetReps && set.actualWeight >= targetWeight);
   return {
-    successful: false,
-    nextTargetWeight: targetWeight,
-    reason:
-      "한 세트라도 목표 횟수에 못 미쳐 목표 무게는 그대로 유지됩니다.",
+    successful,
+    nextTargetWeight: successful ? targetWeight + incrementWeight : targetWeight,
+    reason: !complete ? "완료한 세트만 기록했어요. 목표 무게는 유지돼요."
+      : successful ? "모든 세트가 목표 무게와 횟수를 달성했어요."
+      : incrementWeight <= 0 ? "증량이 설정되어 있지 않아 목표 무게를 유지했어요."
+      : "일부 세트가 목표 무게 또는 횟수에 미달해 목표 무게를 유지했어요.",
   };
+}
+
+/** Recheck against the current routine so an old device cannot overwrite a new target. */
+export function reconcileCompletedWorkout(session: WorkoutSession, routine: Routine) {
+  const exercises = session.exercises.map((log) => {
+    const current = routine.exercises.find((exercise) => exercise.id === log.routineExerciseId);
+    if (!current || current.targetWeight !== log.targetWeight ||
+      current.targetReps !== log.targetReps || current.sets !== log.targetSets ||
+      current.incrementWeight !== log.incrementWeight) {
+      return { ...log, successful: false, nextTargetWeight: current?.targetWeight ?? log.targetWeight };
+    }
+    const { successful, nextTargetWeight } = computeProgressiveOverload(log);
+    return { ...log, successful, nextTargetWeight };
+  });
+  const updated = exercises.some((log) => log.successful) ? {
+    ...routine,
+    updatedAt: session.completedAt,
+    exercises: routine.exercises.map((exercise) => {
+      const log = exercises.find((entry) => entry.routineExerciseId === exercise.id && entry.successful);
+      return log ? { ...exercise, targetWeight: log.nextTargetWeight } : exercise;
+    }),
+  } : routine;
+  return { session: { ...session, exercises }, routine: updated };
 }

@@ -61,22 +61,21 @@ export type LastWeekSetValues = { weight: number; reps: number };
 export function buildLastWeekSetsByExercise(
   session: WorkoutSession | null,
   routine: Routine
-): Record<string, LastWeekSetValues[]> {
+): Record<string, Partial<Record<number, LastWeekSetValues>>> {
   if (!session) return {};
 
-  const out: Record<string, LastWeekSetValues[]> = {};
+  const out: Record<string, Partial<Record<number, LastWeekSetValues>>> = {};
   for (const ex of routine.exercises) {
     const log = findExerciseLog(session, ex.id, ex.name);
     if (!log) continue;
-    const row: LastWeekSetValues[] = [];
-    for (let i = 0; i < ex.sets; i++) {
-      const set =
-        log.sets.find((s) => s.setNumber === i + 1) ?? log.sets[i];
-      if (set) {
-        row.push({ weight: set.actualWeight, reps: set.actualReps });
+    const row: Partial<Record<number, LastWeekSetValues>> = {};
+    for (const set of log.sets) {
+      if (!Number.isInteger(set.setNumber) || set.setNumber < 1 || set.setNumber > ex.sets) {
+        continue;
       }
+      row[set.setNumber - 1] = { weight: set.actualWeight, reps: set.actualReps };
     }
-    if (row.length > 0) out[ex.id] = row;
+    if (Object.keys(row).length) out[ex.id] = row;
   }
   return out;
 }

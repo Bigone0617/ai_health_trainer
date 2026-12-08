@@ -1,48 +1,61 @@
-/* global self, clearInterval, clearTimeout, setInterval, setTimeout */
+/* global self, clearTimeout, setTimeout */
 const TAG = "nextset-rest-end";
+const MAX_REST_MS = 600_000;
+const COMPLETED_TTL_MS = MAX_REST_MS * 2;
 
-let restEndsAt = null;
-let restTimeout = null;
-let restInterval = null;
+const pendingByClient = new Map();
+const completedDeadlines = new Map();
 
-function clearRestSchedule() {
-  if (restTimeout != null) {
-    clearTimeout(restTimeout);
-    restTimeout = null;
-  }
-  if (restInterval != null) {
-    clearInterval(restInterval);
-    restInterval = null;
-  }
-  restEndsAt = null;
+function cancelRestSchedule(clientId) {
+  const task = pendingByClient.get(clientId);
+  if (!task) return;
+  pendingByClient.delete(clientId);
+  clearTimeout(task.timer);
+  task.resolve();
 }
 
-function fireRestEnd() {
-  clearRestSchedule();
-  self.registration
-    .showNotification("휴식 끝", {
+async function notifyOnce(endsAt) {
+  const now = Date.now();
+  for (const [deadline, completedAt] of completedDeadlines) {
+    if (now - completedAt > COMPLETED_TTL_MS) completedDeadlines.delete(deadline);
+  }
+  if (completedDeadlines.has(endsAt)) return;
+  completedDeadlines.set(endsAt, now);
+  try {
+    await self.registration.showNotification("휴식 끝", {
       body: "쉬는 시간이 끝났어요.",
       tag: TAG,
-    })
-    .catch(() => {});
+    });
+  } catch {
+    completedDeadlines.delete(endsAt);
+  }
 }
 
-function scheduleRest(endsAt) {
-  clearRestSchedule();
-  restEndsAt = endsAt;
+function scheduleRest(clientId, endsAt) {
+  if (pendingByClient.get(clientId)?.endsAt === endsAt) {
+    return Promise.resolve();
+  }
+  cancelRestSchedule(clientId);
+  return new Promise((resolve) => {
+    const finish = () => {
+      const task = pendingByClient.get(clientId);
+      if (!task || task.endsAt !== endsAt) return;
+      const delay = endsAt - Date.now();
+      if (delay > 0) {
+        task.timer = setTimeout(finish, Math.min(delay, MAX_REST_MS));
+        return;
+      }
+      pendingByClient.delete(clientId);
+      void notifyOnce(endsAt).finally(resolve);
+    };
 
-  const runIfDue = () => {
-    if (restEndsAt == null) return;
-    if (Date.now() >= restEndsAt) fireRestEnd();
-  };
-
-  const delay = Math.max(0, endsAt - Date.now());
-  restTimeout = setTimeout(runIfDue, delay);
-  restInterval = setInterval(runIfDue, 10000);
+    const timer = setTimeout(finish, Math.max(0, endsAt - Date.now()));
+    pendingByClient.set(clientId, { endsAt, timer, resolve });
+  });
 }
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -51,14 +64,26 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   const data = event.data;
-  if (!data || typeof data !== "object") return;
+  const clientId = event.source?.id;
+  if (!data || typeof data !== "object" || !clientId) return;
 
   if (data.type === "REST_CANCEL") {
-    clearRestSchedule();
+    cancelRestSchedule(clientId);
     return;
   }
 
-  if (data.type === "REST_START" && typeof data.endsAt === "number") {
-    scheduleRest(data.endsAt);
+  const now = Date.now();
+  if (!Number.isFinite(data.endsAt) || data.endsAt < now - COMPLETED_TTL_MS ||
+      data.endsAt > now + MAX_REST_MS) return;
+
+  if (data.type === "REST_START") {
+    // Extend the event for this short timer. Browsers and operating systems
+    // may still suspend or terminate the worker when backgrounded.
+    event.waitUntil(scheduleRest(clientId, data.endsAt));
+  } else if (data.type === "REST_FINISH" && data.endsAt <= now) {
+    if (pendingByClient.get(clientId)?.endsAt === data.endsAt) {
+      cancelRestSchedule(clientId);
+    }
+    event.waitUntil(notifyOnce(data.endsAt));
   }
 });

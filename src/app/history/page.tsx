@@ -11,7 +11,7 @@ import { useNextSet } from "@/providers/nextset-provider";
 type ViewMode = "list" | "calendar";
 
 export default function HistoryPage() {
-  const { ready, workoutSessions } = useNextSet();
+  const { historyReady, workoutSessions } = useNextSet();
   const [view, setView] = useState<ViewMode>("list");
 
   const sorted = useMemo(
@@ -22,7 +22,7 @@ export default function HistoryPage() {
     [workoutSessions]
   );
 
-  if (!ready) {
+  if (!historyReady) {
     return (
       <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
         불러오는 중…

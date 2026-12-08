@@ -11,13 +11,13 @@ import { useNextSet } from "@/providers/nextset-provider";
 export default function HistoryDetailPage() {
   const params = useParams();
   const id = String(params.id ?? "");
-  const { ready, workoutSessions } = useNextSet();
+  const { historyReady, workoutSessions } = useNextSet();
   const session = useMemo(
     () => workoutSessions.find((s) => s.id === id),
     [workoutSessions, id]
   );
 
-  if (!ready) {
+  if (!historyReady) {
     return (
       <div className="flex flex-1 items-center justify-center py-20 text-zinc-500">
         불러오는 중…
