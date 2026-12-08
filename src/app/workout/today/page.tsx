@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/Card";
+import { RestDurationDialog } from "@/components/RestDurationDialog";
 import {
   formatLocalDate,
   formatShortDate,
@@ -119,6 +120,8 @@ function WorkoutRoutineInputs({
   } | null>(() => loadRestTimerState(routine.id, todayStr));
   /** 타이머 UI를 주기적으로 다시 그리기 위한 틱(백그라운드 복귀 시에도 endsAt 기준으로 맞춤) */
   const [restTick, setRestTick] = useState(0);
+  const [restEditorSeconds, setRestEditorSeconds] = useState<number | null>(null);
+  const [restSaved, setRestSaved] = useState<number | null>(null);
   const restSessionRef = useRef(restSession);
   const hideAfterZeroRef = useRef(false);
   const hideRestTimeoutRef = useRef<number | null>(null);
@@ -404,6 +407,30 @@ function WorkoutRoutineInputs({
 
   return (
     <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button
+          type="button"
+          onClick={() => {
+            setRestSaved(null);
+            setRestEditorSeconds(loadRestSeconds());
+          }}
+          className="min-h-[44px] rounded-xl border border-zinc-200 px-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+        >
+          쉬는 시간 변경하기
+        </button>
+        {restSaved !== null && (
+          <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">
+            다음 세트부터 {restSaved}초로 쉴 수 있어요.
+          </p>
+        )}
+      </div>
+      {restEditorSeconds !== null && (
+        <RestDurationDialog
+          initialSeconds={restEditorSeconds}
+          onDismiss={() => setRestEditorSeconds(null)}
+          onSaved={setRestSaved}
+        />
+      )}
       {lastWeekSession && (
         <p className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-400">
           지난주({formatShortDate(lastWeekSession.date)}) 기록을 세트마다
@@ -442,7 +469,8 @@ function WorkoutRoutineInputs({
             </div>
             <p className="mt-3 text-center">
               <Link
-                href="/settings#rest-timer"
+                href="/settings?from=workout#rest-timer"
+                onClick={flushDraft}
                 className="text-xs font-medium text-emerald-300 underline hover:text-emerald-200"
               >
                 설정에서 쉬는 시간 바꾸기

@@ -1,21 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ChangeEventHandler } from "react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ChangeEventHandler } from "react";
 import { Card } from "@/components/Card";
-import {
-  clampRestSeconds,
-  DEFAULT_REST_SECONDS,
-  loadRestSeconds,
-  restSecondsBounds,
-  saveRestSeconds,
-} from "@/lib/restTimerSettings";
+import { RestDurationForm } from "@/components/RestDurationForm";
+import { restSecondsBounds } from "@/lib/restTimerSettings";
 import { parseNextSetBackup } from "@/lib/nextsetBackup";
 import { useNextSet } from "@/providers/nextset-provider";
 
-const PRESET_SECONDS = [60, 90, 120, 180] as const;
-
 export default function SettingsPage() {
+  const router = useRouter();
   const {
     ready,
     exportJson,
@@ -27,19 +22,12 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const operation = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [restDraft, setRestDraft] = useState(String(DEFAULT_REST_SECONDS));
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- SSR 기본값 후 클라이언트에서 저장값 반영
-    setRestDraft(String(loadRestSeconds()));
-  }, []);
-
-  const saveRestPreference = () => {
-    const n = Number(restDraft.replace(",", "."));
-    const v = clampRestSeconds(n);
-    saveRestSeconds(v);
-    setRestDraft(String(v));
-    setStatus(`쉬는 시간을 ${v}초로 저장했어요.`);
+  const onRestSaved = (seconds: number) => {
+    if (new URLSearchParams(window.location.search).get("from") === "workout") {
+      router.replace("/workout/today", { scroll: false });
+      return;
+    }
+    setStatus(`쉬는 시간을 ${seconds}초로 저장했어요.`);
   };
 
   const runDataAction = async (action: () => Promise<void>, fallback: string) => {
@@ -124,43 +112,10 @@ export default function SettingsPage() {
           OS·브라우저가 백그라운드 탭을 허용하는 경우가 많고, 일부 환경(특히
           일반 Safari 탭)에서는 제한될 수 있어요.
         </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {PRESET_SECONDS.map((sec) => (
-            <button
-              key={sec}
-              type="button"
-              onClick={() => setRestDraft(String(sec))}
-              className={`min-h-[40px] rounded-lg border px-3 text-sm font-semibold ${
-                restDraft === String(sec)
-                  ? "border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-100"
-                  : "border-zinc-200 text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              {sec}초
-            </button>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-          <label className="flex flex-1 flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-            직접 입력 (초)
-            <input
-              type="number"
-              inputMode="numeric"
-              min={restSecondsBounds.min}
-              max={restSecondsBounds.max}
-              className="min-h-[48px] rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-base dark:border-zinc-700 dark:bg-zinc-950"
-              value={restDraft}
-              onChange={(e) => setRestDraft(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={saveRestPreference}
-            className="min-h-[48px] rounded-xl bg-emerald-600 px-5 text-sm font-semibold text-white hover:bg-emerald-700 sm:shrink-0"
-          >
-            저장
-          </button>
-        </div>
+        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+          변경한 시간은 다음 세트를 완료할 때부터 적용돼요.
+        </p>
+        <RestDurationForm onSaved={onRestSaved} />
       </Card>
 
       <Card>
