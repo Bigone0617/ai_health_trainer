@@ -11,24 +11,15 @@ export function sortedByDate(logs: WeightLog[]): WeightLog[] {
   return [...logs].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Chart rows: last `windowDays` calendar days from today, or all logs if none fall in window. */
+/** Keep recent measurements even when there are long gaps between them. */
 export function buildWeightChartData(
   logs: WeightLog[],
-  windowDays = 30
+  maxRecords = 30
 ): WeightChartPoint[] {
-  const sorted = sortedByDate(logs);
-  if (sorted.length === 0) return [];
-
-  const today = new Date();
-  const start = new Date(today);
-  start.setDate(today.getDate() - (windowDays - 1));
-  const startStr = formatLocalDate(start);
-
-  let slice = sorted.filter((l) => l.date >= startStr);
-  if (slice.length === 0) slice = sorted;
-
-  const rows = slice.map((l) => ({ date: l.date, weight: l.weight }));
-  return addMovingAverage(rows);
+  if (maxRecords <= 0) return [];
+  const rows = sortedByDate(logs).map(({ date, weight }) => ({ date, weight }));
+  // Calculate calendar-day averages before trimming the visible records.
+  return addMovingAverage(rows).slice(-maxRecords);
 }
 
 function addMovingAverage(
