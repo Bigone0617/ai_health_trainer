@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/Card";
+import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
 import { RestDurationDialog } from "@/components/RestDurationDialog";
 import {
   formatLocalDate,
@@ -406,18 +408,26 @@ function WorkoutRoutineInputs({
     }
   };
 
+  const plannedSets = routine.exercises.reduce((sum, exercise) => sum + exercise.sets, 0);
+  const completedSets = Object.values(setChecks).reduce((sum, checks) => sum + checks.filter(Boolean).length, 0);
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="workout-progress-strip">
+        <div className="workout-progress-copy"><span className="training-icon"><Icon name="target" size={22} /></span><div><p className="eyebrow">STEP BY STEP</p><strong>한 세트씩, 나아가는 중</strong></div></div>
+        <div className="workout-progress-value"><strong>{completedSets}<span> / {plannedSets}</span></strong><span>완료한 세트</span></div>
+        <div className="workout-progress-track" role="progressbar" aria-label="세트 완료 진행률" aria-valuenow={completedSets} aria-valuemin={0} aria-valuemax={plannedSets || 1}><span style={{ width: `${plannedSets ? completedSets / plannedSets * 100 : 0}%` }} /></div>
+      </div>
+      <div className="workout-toolbar flex flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"
           onClick={() => {
             setRestSaved(null);
             setRestEditorSeconds(loadRestSeconds());
           }}
-          className="min-h-[44px] rounded-xl border border-zinc-200 px-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+          className="btn-secondary"
         >
-          쉬는 시간 변경하기
+          <Icon name="clock" size={16} /> 쉬는 시간 변경하기
         </button>
         {restSaved !== null && (
           <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">
@@ -441,7 +451,7 @@ function WorkoutRoutineInputs({
 
       {restSecondsLeft !== null && (
         <div
-          className="fixed bottom-20 left-0 right-0 z-[45] mx-auto max-w-lg px-4 pb-2"
+          className="rest-timer-float fixed bottom-20 left-0 right-0 z-[45] mx-auto max-w-lg px-4 pb-2"
           role="status"
           aria-live="polite"
           aria-label="쉬는 시간 타이머"
@@ -481,16 +491,14 @@ function WorkoutRoutineInputs({
         </div>
       )}
 
-      {sortExercises(routine.exercises).map((ex) => {
+      {sortExercises(routine.exercises).map((ex, exerciseIndex) => {
         const rows = inputs[ex.id] ?? [];
         const checks = setChecks[ex.id] ?? [];
         const lastWeekSets = lastWeekSetsByExercise[ex.id];
         return (
-          <Card key={ex.id}>
-            <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-              {ex.name}
-            </h2>
-            <dl className="mt-2 grid grid-cols-2 gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+          <Card key={ex.id} className="workout-exercise-card">
+            <div className="workout-exercise-heading"><span className="exercise-sequence">{String(exerciseIndex + 1).padStart(2, "0")}</span><div><p className="eyebrow">EXERCISE {String(exerciseIndex + 1).padStart(2, "0")}</p><h2>{ex.name}</h2></div><span className="exercise-done-count">{checks.filter(Boolean).length} / {ex.sets} 세트</span></div>
+            <dl className="exercise-target-grid mt-2 grid grid-cols-2 gap-2 text-sm text-zinc-600 dark:text-zinc-400">
               <div>
                 <dt className="text-xs uppercase text-zinc-500">목표 무게</dt>
                 <dd className="font-medium text-zinc-900 dark:text-zinc-100">
@@ -523,7 +531,7 @@ function WorkoutRoutineInputs({
                 return (
                 <div
                   key={idx}
-                  className="rounded-xl border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950"
+                  className={`workout-set-row ${checks[idx] ? "is-complete" : ""}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                     <p className="text-xs font-semibold text-zinc-500">
@@ -535,7 +543,7 @@ function WorkoutRoutineInputs({
                       </p>
                     )}
                   </div>
-                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                  <div className="workout-set-inputs mt-2 grid gap-2">
                     <div>
                       <label
                         className="text-xs font-medium text-zinc-600 dark:text-zinc-400"
@@ -584,7 +592,7 @@ function WorkoutRoutineInputs({
                     </div>
                     <label
                       htmlFor={`done-${ex.id}-${idx}`}
-                      className="flex min-h-[48px] cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900 sm:flex-col sm:items-center sm:justify-center sm:py-3"
+                      className="workout-done-control"
                     >
                       <input
                         id={`done-${ex.id}-${idx}`}
@@ -618,7 +626,7 @@ function WorkoutRoutineInputs({
         onClick={() => void onComplete()}
         disabled={saving || !workoutScrollEnabled}
         aria-busy={saving}
-        className="min-h-[56px] scroll-mb-64 rounded-2xl bg-emerald-600 text-lg font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+        className="btn-primary workout-finish scroll-mb-64"
       >
         {saving ? "저장 중…" : completionId ? "저장 다시 시도" : "운동 완료"}
       </button>
@@ -659,20 +667,20 @@ function WorkoutTodayContent() {
 
   if (!routine) {
     return (
-      <div className="flex flex-col gap-4">
-        <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-          오늘의 운동
-        </h1>
-        <Card>
+      <div className="page-stack workout-page">
+        <PageHeader eyebrow="TODAY’S TRAINING" title="오늘의 운동" description="잘 쉬는 것도, 잘하는 운동의 일부예요." />
+        <Card className="workout-rest-day">
+          <span className="training-icon"><Icon name="leaf" size={32} /></span>
+          <h2>오늘은 잠시, 숨 고르기.</h2>
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
             오늘은 휴식이거나 배정된 루틴이 없어요. 스케줄에서 루틴을 배정한 뒤
             다시 열어 주세요.
           </p>
           <Link
-            href="/"
-            className="mt-4 inline-flex min-h-[48px] items-center justify-center rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900"
+            href="/schedule"
+            className="btn-primary mt-4"
           >
-            홈으로
+            주간 스케줄 보기
           </Link>
         </Card>
       </div>
@@ -680,21 +688,8 @@ function WorkoutTodayContent() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-xs font-medium uppercase text-zinc-500">오늘</p>
-          <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-            {routine.name}
-          </h1>
-        </div>
-        <Link
-          href="/"
-          className="text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-        >
-          홈
-        </Link>
-      </div>
+    <div className="page-stack workout-page">
+      <PageHeader eyebrow="TODAY’S TRAINING" title={routine.name} description={`${today.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })} · 운동 ${routine.exercises.length}개 · 나만의 페이스로 채워가세요.`} action={<Link href="/" className="btn-secondary"><Icon name="chevron-left" size={16} /> 홈으로</Link>} />
 
       <WorkoutRoutineInputs
         key={`${routine.id}-${routine.updatedAt}-${completionRevision}`}
@@ -713,7 +708,9 @@ function WorkoutTodayContent() {
           aria-modal="true"
           aria-labelledby="summary-title"
         >
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-zinc-900">
+          <div className="workout-summary max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-zinc-900">
+            <span className="training-icon"><Icon name="check" size={32} /></span>
+            <p className="eyebrow">ONE STEP STRONGER</p>
             <h2
               id="summary-title"
               className="text-lg font-semibold text-zinc-900 dark:text-zinc-50"

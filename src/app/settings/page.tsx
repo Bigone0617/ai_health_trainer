@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ChangeEventHandler } from "react";
 import { Card } from "@/components/Card";
+import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
 import { RestDurationForm } from "@/components/RestDurationForm";
 import { restSecondsBounds } from "@/lib/restTimerSettings";
 import { parseNextSetBackup } from "@/lib/nextsetBackup";
@@ -84,22 +86,14 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-          데이터 · 백업
-        </h1>
-        <Link
-          href="/"
-          className="text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-        >
-          홈
-        </Link>
-      </div>
+    <div className="page-stack settings-page">
+      <PageHeader eyebrow="MAKE IT YOURS" title="설정 · 데이터" description="운동의 페이스도, 기록의 관리도 나에게 맞게." action={<Link href="/" className="btn-secondary"><Icon name="home" size={16} /> 홈으로</Link>} />
+      <div className="settings-grid">
 
-      <Card id="rest-timer">
+      <Card id="rest-timer" className="settings-card settings-timer">
+        <div className="settings-label"><Icon name="clock" size={20} /><span>WORKOUT PREFERENCES</span></div>
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          쉬는 시간 (운동 화면 타이머)
+          세트 사이, 나만의 휴식
         </h2>
         <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
           세트 완료 체크 시 돌아가는 휴식 타이머 길이예요.{" "}
@@ -118,17 +112,15 @@ export default function SettingsPage() {
         <RestDurationForm onSaved={onRestSaved} />
       </Card>
 
-      <Card>
+      <Card className="settings-card">
+        <div className="settings-label"><Icon name="dumbbell" size={20} /><span>ROUTINE RESET</span></div>
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          기본 루틴 (6개 + 주간 스케줄)
+          기본 루틴으로 다시 시작
         </h2>
         <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          앱에 들어 있는 **기본 6개 루틴**은, 저장소에 같은 이름이 없으면
-          **자동으로 뒤에 붙습니다**(이미 만든 루틴은 그대로). 기본 루틴을
-          **삭제**하면 그 이름은 다시 자동으로 넣지 않아요. 여기서 다시 넣으면
-          **지금 저장된 모든 루틴과 주간 스케줄이** 가슴/등/하체 등 6개 기본
-          루틴과 월~토 배치로 **교체**되고, 삭제로 막아 둔 이름 목록도
-          초기화돼요. 운동 기록·체중·쉬는 시간 설정은 그대로예요.
+          현재 루틴과 주간 스케줄을 기본 6개 루틴·월~토 일정으로 교체해요.
+          직접 만든 루틴과 삭제한 기본 루틴의 제외 목록은 초기화됩니다.
+          운동 기록·체중·쉬는 시간은 그대로 유지돼요.
         </p>
         <button
           type="button"
@@ -151,9 +143,10 @@ export default function SettingsPage() {
         </button>
       </Card>
 
-      <Card>
+      <Card className="settings-card settings-backup">
+        <div className="settings-label"><Icon name="cloud" size={20} /><span>YOUR DATA, YOUR CONTROL</span></div>
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          보내기 / 가져오기
+          소중한 기록, 따로 보관하기
         </h2>
         <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
           JSON으로 백업하거나 파일에서 복원해요. 가져오기는 루틴·스케줄·운동
@@ -166,7 +159,7 @@ export default function SettingsPage() {
             onClick={onExport}
             className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700"
           >
-            JSON보내기
+            JSON 내보내기
           </button>
           <button
             type="button"
@@ -186,7 +179,8 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <Card className="border-red-200 dark:border-red-900">
+      <Card className="settings-card settings-danger border-red-200 dark:border-red-900">
+        <div className="settings-label"><Icon name="settings" size={20} /><span>DATA RESET</span></div>
         <h2 className="text-sm font-semibold text-red-800 dark:text-red-300">
           전체 초기화
         </h2>
@@ -215,6 +209,7 @@ export default function SettingsPage() {
         </button>
       </Card>
 
+      </div>
       {busy && <p role="status" className="text-center text-sm text-zinc-500">처리 중이에요…</p>}
       {status && (
         <p role="status" className="text-center text-sm text-zinc-600 dark:text-zinc-400">

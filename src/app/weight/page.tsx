@@ -1,176 +1,44 @@
 "use client";
 
-import { LoadingIndicator } from "@/components/LoadingIndicator";
 import { useMemo, useState } from "react";
+import { LoadingIndicator } from "@/components/LoadingIndicator";
+import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
 import { Card } from "@/components/Card";
 import { WeightTrendChart } from "@/components/WeightTrendChart";
 import { formatLocalDate } from "@/lib/dateUtils";
-import {
-  averageLast7Days,
-  buildWeightChartData,
-  latestWeight,
-  sortedByDate,
-  startingWeight,
-} from "@/lib/weightStats";
+import { averageLast7Days, buildWeightChartData, latestWeight, sortedByDate, startingWeight } from "@/lib/weightStats";
 import { useNextSet } from "@/providers/nextset-provider";
 
 export default function WeightPage() {
-  const { ready, weightLogs, upsertWeightForDate, deleteWeightLog } =
-    useNextSet();
+  const { ready, weightLogs, upsertWeightForDate, deleteWeightLog } = useNextSet();
   const [date, setDate] = useState(() => formatLocalDate(new Date()));
   const [weight, setWeight] = useState("");
-
-  const chartData = useMemo(
-    () => buildWeightChartData(weightLogs, 30),
-    [weightLogs]
-  );
-
+  const [saved, setSaved] = useState(false);
+  const chartData = useMemo(() => buildWeightChartData(weightLogs, 30), [weightLogs]);
   const sorted = useMemo(() => sortedByDate(weightLogs), [weightLogs]);
   const recent = useMemo(() => [...sorted].reverse().slice(0, 14), [sorted]);
-
   const lw = latestWeight(weightLogs);
   const sw = startingWeight(weightLogs);
   const avg7 = averageLast7Days(weightLogs);
-  const change =
-    lw !== null && sw !== null ? Math.round((lw - sw) * 10) / 10 : null;
-
-  if (!ready) {
-    return (
-      <LoadingIndicator />
-    );
-  }
-
+  const change = lw !== null && sw !== null ? Math.round((lw - sw) * 10) / 10 : null;
+  if (!ready) return <LoadingIndicator />;
   const onSave = async () => {
     const n = Number(weight.replace(",", "."));
     if (!Number.isFinite(n) || n <= 0) return;
-    if (await upsertWeightForDate(date, n)) setWeight("");
+    if (await upsertWeightForDate(date, n)) { setWeight(""); setSaved(true); }
   };
-
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-        체중
-      </h1>
-
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Card className="!p-3">
-          <p className="text-xs text-zinc-500">최근</p>
-          <p className="text-lg font-semibold">
-            {lw !== null ? `${lw} kg` : "—"}
-          </p>
-        </Card>
-        <Card className="!p-3">
-          <p className="text-xs text-zinc-500">시작</p>
-          <p className="text-lg font-semibold">
-            {sw !== null ? `${sw} kg` : "—"}
-          </p>
-        </Card>
-        <Card className="!p-3">
-          <p className="text-xs text-zinc-500">변화</p>
-          <p className="text-lg font-semibold">
-            {change === null ? "—" : `${change >= 0 ? "+" : ""}${change} kg`}
-          </p>
-        </Card>
-        <Card className="!p-3">
-          <p className="text-xs text-zinc-500">7일 평균</p>
-          <p className="text-lg font-semibold">
-            {avg7 !== null ? `${avg7.toFixed(1)} kg` : "—"}
-          </p>
-        </Card>
+    <div className="page-stack">
+      <PageHeader eyebrow="A LITTLE PROGRESS, EVERY DAY" title="몸의 변화" description="숫자 하나보다 중요한 건, 꾸준히 쌓이는 나의 흐름이에요." />
+      <div className="weight-stat-grid">
+        {[{ label: "최근 체중", value: lw, note: sorted.at(-1)?.date ?? "아직 기록 없음", featured: true }, { label: "시작 체중", value: sw, note: sorted[0]?.date ?? "첫 기록을 남겨보세요" }, { label: "시작 대비 변화", value: change === null ? null : `${change > 0 ? "+" : ""}${change}`, note: "첫 기록과 최근 기록 비교" }, { label: "최근 7개 기록 평균", value: avg7 === null ? null : avg7.toFixed(1), note: "기록이 있는 날짜 기준" }].map((stat) => <div key={stat.label} className={`weight-stat ${stat.featured ? "weight-stat-featured" : ""}`}><p>{stat.label}</p><strong>{stat.value ?? "—"}<small>kg</small></strong><span>{stat.note}</span></div>)}
       </div>
-
-      <Card>
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          날짜별 입력·수정
-        </h2>
-        <div className="mt-3 grid gap-2 sm:grid-cols-3">
-          <label className="flex flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-            날짜
-            <input
-              type="date"
-              className="min-h-[48px] rounded-xl border border-zinc-200 bg-zinc-50 px-3 dark:border-zinc-700 dark:bg-zinc-950"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-            체중 (kg)
-            <input
-              type="number"
-              inputMode="decimal"
-              className="min-h-[48px] rounded-xl border border-zinc-200 bg-zinc-50 px-3 dark:border-zinc-700 dark:bg-zinc-950"
-              value={weight}
-              placeholder={
-                weightLogs.find((l) => l.date === date)
-                  ? String(weightLogs.find((l) => l.date === date)!.weight)
-                  : ""
-              }
-              onChange={(e) => setWeight(e.target.value)}
-            />
-          </label>
-          <div className="flex items-end">
-            <button
-              type="button"
-              onClick={onSave}
-              className="min-h-[48px] w-full rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700"
-            >
-              저장
-            </button>
-          </div>
-        </div>
-      </Card>
-
-      {weightLogs.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-zinc-300 p-6 text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
-          첫 체중을 기록해 보세요.
-        </p>
-      ) : (
-        <Card>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-            추세 (최근 30일 또는 기록 구간)
-          </h2>
-          <p className="mt-1 text-xs text-zinc-500">
-            초록: 그날 체중. 보라: 기록이 있는 날만 반영한 7일 이동 평균.
-          </p>
-          <div className="mt-4">
-            <WeightTrendChart data={chartData} />
-          </div>
-        </Card>
-      )}
-
-      {recent.length > 0 && (
-        <Card>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-            최근 기록
-          </h2>
-          <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800">
-            {recent.map((log) => (
-              <li
-                key={log.id}
-                className="flex items-center justify-between gap-2 py-3 text-sm"
-              >
-                <div>
-                  <p className="font-medium text-zinc-900 dark:text-zinc-50">
-                    {log.date}
-                  </p>
-                  <p className="text-zinc-500">{log.weight} kg</p>
-                </div>
-                <button
-                  type="button"
-                  className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 dark:border-red-900 dark:text-red-300"
-                  onClick={() => {
-                    if (confirm("이 체중 기록을 삭제할까요?")) {
-                      deleteWeightLog(log.id);
-                    }
-                  }}
-                >
-                  삭제
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <div className="weight-main-grid">
+        <Card className="weight-chart-card"><div className="section-heading"><div><p className="eyebrow">YOUR BODY, YOUR PACE</p><h2>체중의 흐름</h2></div><span className="chart-range">최근 30일 / 기록 구간</span></div>{weightLogs.length === 0 ? <div className="chart-empty"><Icon name="chart" size={36} /><p>첫 체중을 기록하면<br />나의 변화가 그래프로 이어져요.</p></div> : <><div className="weight-chart-wrap"><WeightTrendChart data={chartData} /></div><div className="chart-legend"><span><i />체중</span><span><i />7일 이동 평균</span></div></>}</Card>
+        <Card className="weight-entry-card"><span className="entry-icon"><Icon name="scale" size={25} /></span><h2>오늘의 나를 기록해요</h2><p className="muted">같은 시간, 같은 조건에서 기록해 보세요.</p><form onSubmit={(event) => { event.preventDefault(); void onSave(); }}><label htmlFor="weight-date">기록 날짜</label><input id="weight-date" type="date" required value={date} onChange={(event) => { setDate(event.target.value); setSaved(false); }} /><label htmlFor="weight-value">체중</label><div className="weight-unit-input"><input id="weight-value" type="number" inputMode="decimal" min="0.1" step="any" required value={weight} placeholder={String(weightLogs.find((log) => log.date === date)?.weight ?? "예: 78.5")} onChange={(event) => { setWeight(event.target.value); setSaved(false); }} /><span>kg</span></div><button type="submit" className="btn-primary"><Icon name="plus" size={17} /> 체중 기록하기</button>{saved && <p className="weight-save-status" role="status"><Icon name="check" size={15} /> 체중을 저장했어요.</p>}</form></Card>
+      </div>
+      {recent.length > 0 && <Card className="weight-recent"><div className="section-heading"><h2>최근 기록</h2><span className="muted">최근 {recent.length}개</span></div><ul>{recent.map((log) => <li key={log.id}><span className="weight-record-icon"><Icon name="scale" size={18} /></span><span className="weight-record-date">{log.date}</span><strong>{log.weight}<small> kg</small></strong><button type="button" className="quiet-danger" aria-label={`${log.date} 체중 기록 삭제`} onClick={() => { if (confirm("이 체중 기록을 삭제할까요?")) void deleteWeightLog(log.id); }}>삭제</button></li>)}</ul></Card>}
     </div>
   );
 }

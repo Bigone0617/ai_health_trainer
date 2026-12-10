@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Card } from "@/components/Card";
+import { Icon } from "@/components/Icon";
 import { useAuth } from "@/providers/auth-provider";
 
 function LoginContent() {
@@ -23,89 +23,48 @@ function LoginContent() {
   };
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-4 py-6">
-      <div>
-        <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-          운동 데이터 백업
-        </h1>
-        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          계정 없이도 NextSet을 쓸 수 있어요. Kakao로 로그인하면 루틴·운동
-          기록·체중을 기기 간에 동기화할 수 있어요.
-        </p>
-      </div>
-
-      {err === "auth" && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          로그인을 완료하지 못했어요. 다시 시도해 주세요.
-        </p>
-      )}
-
-      {!supabaseConfigured && (
-        <p className="rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-sm text-zinc-800 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200">
-          Supabase가 설정되지 않았어요.{" "}
-          <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            NEXT_PUBLIC_SUPABASE_URL
-          </code>{" "}
-          와{" "}
-          <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            NEXT_PUBLIC_SUPABASE_ANON_KEY
-          </code>
-          를{" "}
-          <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            .env.local
-          </code>
-          에 넣어 주세요. Supabase 대시보드에서 Google·Kakao 제공자를 켜고,
-          리다이렉트 URL에{" "}
-          <code className="break-all rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            http://localhost:3000/auth/callback
-          </code>
-          과 배포 주소용{" "}
-          <code className="break-all rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            https://&lt;도메인&gt;/auth/callback
-          </code>
-          을 등록하세요. 배포 URL을 고정하려면 루트{" "}
-          <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            .env
-          </code>
-          또는 Vercel 환경 변수에{" "}
-          <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">
-            NEXT_PUBLIC_SITE_URL
-          </code>
-          (끝 슬래시 없이)을 넣을 수 있어요.
-        </p>
-      )}
-
-      <Card>
-        <div className="flex flex-col gap-3">
-          {/* <button
-            type="button"
-            disabled={!supabaseConfigured || busy}
-            onClick={() => onOAuth("google")}
-            className="min-h-[48px] rounded-xl bg-white text-sm font-semibold text-zinc-900 shadow ring-1 ring-zinc-200 hover:bg-zinc-50 disabled:opacity-50 dark:bg-zinc-900 dark:text-zinc-50 dark:ring-zinc-700 dark:hover:bg-zinc-800"
-          >
-            Google로 계속하기
-          </button> */}
-          <button
-            type="button"
-            disabled={!supabaseConfigured || busy}
-            onClick={() => onOAuth("kakao")}
-            className="min-h-[48px] rounded-xl bg-[#FEE500] text-sm font-semibold text-[#191919] hover:bg-[#fdd835] disabled:opacity-50"
-          >
-            Kakao로 계속하기
-          </button>
-          <Link
-            href="/"
-            className="flex min-h-[48px] items-center justify-center rounded-xl border border-zinc-200 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
-          >
-            게스트로 계속하기
-          </Link>
+    <div className="login-layout">
+      <section className="login-story">
+        <span className="eyebrow">YOUR NEXT CHAPTER</span>
+        <h1>꾸준한 나를 위한,<br />다음 한 세트.</h1>
+        <p>작은 기록이 모여 큰 변화를 만들어요.<br />NextSet과 나만의 페이스를 이어가세요.</p>
+        <div className="login-art" aria-hidden="true">
+          <div className="login-orbit login-orbit-one" />
+          <div className="login-orbit login-orbit-two" />
+          <div className="login-art-icon"><Icon name="dumbbell" size={72} /></div>
+          <span className="login-art-note">ONE MORE. ONE BETTER.</span>
         </div>
-      </Card>
-
-      <p className="text-center text-xs text-zinc-500 dark:text-zinc-400">
-        로그인하면 데이터를 동기화할 수 있어요 · 게스트: 데이터는 이 기기에만
-        저장됩니다.
-      </p>
+        <div className="login-story-footer"><span>NextSet</span><span>나를 위한 운동 기록</span></div>
+      </section>
+      <section className="login-form-panel" aria-labelledby="login-title">
+        <div className="training-icon"><Icon name="cloud" size={26} /></div>
+        <p className="eyebrow">KEEP YOUR PROGRESS</p>
+        <h2 id="login-title">어디서든, 나의 기록.</h2>
+        <p className="muted">로그인하면 루틴과 운동 기록, 체중을<br className="hidden sm:block" /> 다른 기기에서도 이어갈 수 있어요.</p>
+        <ul className="login-benefits">
+          <li><Icon name="check" size={17} /> 내 운동 기록을 안전하게 백업</li>
+          <li><Icon name="check" size={17} /> 기기가 바뀌어도 같은 루틴으로</li>
+          <li><Icon name="check" size={17} /> 로그인 없이도 바로 시작</li>
+        </ul>
+        {err === "auth" && (
+          <p role="alert" className="training-notice training-notice-warning">로그인을 완료하지 못했어요. 다시 시도해 주세요.</p>
+        )}
+        {!supabaseConfigured && (
+          <p className="training-notice">지금은 게스트로 이용할 수 있어요. 기록은 이 기기에 저장됩니다.</p>
+        )}
+        <button
+          type="button"
+          disabled={!supabaseConfigured || busy}
+          onClick={() => onOAuth("kakao")}
+          className="login-kakao"
+          aria-busy={busy}
+        >
+          <span aria-hidden="true" className="kakao-bubble" />
+          {busy ? "로그인 연결 중…" : "Kakao로 계속하기"}
+        </button>
+        <Link href="/" className="btn-secondary login-guest">게스트로 계속하기 <Icon name="arrow-right" size={17} /></Link>
+        <p className="login-privacy">게스트의 기록은 이 브라우저에만 저장돼요.<br />설정에서 백업 파일을 내려받을 수 있어요.</p>
+      </section>
     </div>
   );
 }

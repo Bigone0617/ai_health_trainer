@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
 import type { Routine, RoutineExercise } from "@/lib/types";
 import { useNextSet } from "@/providers/nextset-provider";
 
@@ -180,20 +182,10 @@ export function RoutineEditor({
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">
-          {isNew ? "새 루틴" : "루틴 편집"}
-        </h1>
-        <Link
-          href="/routines"
-          className="text-sm font-medium text-zinc-600 hover:underline dark:text-zinc-400"
-        >
-          취소
-        </Link>
-      </div>
+    <div className="page-stack routine-editor">
+      <PageHeader eyebrow="BUILD YOUR ROUTINE" title={isNew ? "새로운 루틴 만들기" : "나의 루틴 다듬기"} description="운동 순서와 목표를 정하고, 조금씩 더 나아가세요." action={<Link href="/routines" className="btn-secondary">취소</Link>} />
 
-      <label className="flex flex-col gap-1 text-sm font-medium text-zinc-700 dark:text-zinc-300">
+      <label className="routine-name-field flex flex-col gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
         루틴 이름
         <input
           className="min-h-[48px] rounded-xl border border-zinc-200 bg-white px-3 text-base outline-none ring-emerald-500 focus:ring-2 dark:border-zinc-700 dark:bg-zinc-900"
@@ -209,26 +201,26 @@ export function RoutineEditor({
         <button
           type="button"
           onClick={addExercise}
-          className="rounded-lg border border-zinc-200 px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
+          className="btn-secondary"
         >
-          운동 추가
+          <Icon name="plus" size={17} /> 운동 추가
         </button>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="editor-exercise-grid">
         {exercises.map((ex, idx) => (
           <div
             key={ex.clientKey}
-            className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+            className="editor-exercise-card"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-zinc-500">
-                운동 {idx + 1}
+              <p className="editor-exercise-number">
+                <span>{String(idx + 1).padStart(2, "0")}</span> 운동
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="rounded-lg border border-zinc-200 px-2 py-1 text-xs font-semibold dark:border-zinc-700"
+                  className="editor-reorder-button"
                   onClick={() => move(ex.clientKey, -1)}
                   disabled={idx === 0}
                 >
@@ -236,7 +228,7 @@ export function RoutineEditor({
                 </button>
                 <button
                   type="button"
-                  className="rounded-lg border border-zinc-200 px-2 py-1 text-xs font-semibold dark:border-zinc-700"
+                  className="editor-reorder-button"
                   onClick={() => move(ex.clientKey, 1)}
                   disabled={idx === exercises.length - 1}
                 >
@@ -244,7 +236,7 @@ export function RoutineEditor({
                 </button>
                 <button
                   type="button"
-                  className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900 dark:text-red-300"
+                  className="editor-remove-button"
                   onClick={() => removeExercise(ex.clientKey)}
                 >
                   삭제
@@ -325,9 +317,9 @@ export function RoutineEditor({
         type="button"
         onClick={() => void onSave()}
         disabled={saving}
-        className="min-h-[52px] rounded-2xl bg-emerald-600 text-base font-semibold text-white hover:bg-emerald-700"
+        className="btn-primary editor-save"
       >
-        루틴 저장
+        <Icon name="check" size={18} /> {saving ? "저장 중…" : "루틴 저장"}
       </button>
     </div>
   );
